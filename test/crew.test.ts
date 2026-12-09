@@ -150,7 +150,7 @@ test('a chef keeps its crew: no archive, no depth two', () => {
     assert.throws(() => spawnCommis({ chef: r.room, name: 'b', brief: 'x', cwd: s.repo }, s.env, noStart), /itself a commis/);
     assert.throws(() => spawn(s, 'a', 'x'), /already open/);
     assert.throws(() => spawnCommis({ chef: 'nobody', name: 'b', brief: 'x', cwd: s.repo }, s.env, noStart), /no open room/);
-    assert.throws(() => spawn(s, '../evil', 'x'), /invalid room name/);
+    assert.throws(() => spawn(s, '../evil', 'x'), /invalid name/);
   } finally {
     s.done();
   }

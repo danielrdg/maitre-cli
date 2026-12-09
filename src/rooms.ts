@@ -2,8 +2,11 @@
 // no session has to remember who its chef is.
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { validName } from './names.js';
 import { dirs } from './paths.js';
 import { readJson, withLock, writeJson } from './store.js';
+
+export { validName };
 
 export type Phase = 'starting' | 'working' | 'asking' | 'reported' | 'napping' | 'failed';
 export type FailureKind = 'usage' | 'credits' | 'auth' | 'throttled' | 'error';
@@ -38,11 +41,8 @@ export interface Room {
   napReason?: string;
 }
 
-const NAME = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?$/;
-export const validName = (name: string): boolean => NAME.test(name) && !name.includes('..');
-
 export function assertName(name: string): string {
-  if (!validName(name)) throw new Error(`invalid room name "${name}": use letters, digits, ".", "_" and "-"`);
+  if (!validName(name)) throw new Error(`invalid name "${name}": use letters, digits, ".", "_" and "-"`);
   return name;
 }
 

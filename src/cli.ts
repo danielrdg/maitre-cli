@@ -1,6 +1,7 @@
 // The command line.
 import { readFileSync } from 'node:fs';
-import { parseArgs } from 'node:util';
+import { accountCommand } from './account-cli.js';
+import { parse, Usage } from './args.js';
 import { chefName, openChef, runChef } from './chef.js';
 import { adopt, answer, archive, ask, crewTree, logFile, relink, report, spawnCommis } from './crew.js';
 import { openRoom } from './rooms.js';
@@ -11,33 +12,28 @@ import { watch } from './watch.js';
 
 export const USAGE = `maitre-cli: Claude Code agents as a crew
 
-  maitre-cli claude [--room <name>] [-- <claude args>]   open your session (the chef)
+  maitre-cli claude [--room <name>] [--account <name>] [-- <claude args>]
+                                                         open your session (the chef)
   maitre-cli crew [--watch]                              the brigade, as a tree
-  maitre-cli crew spawn <name> --brief "<task>" | --brief-file <path> [--model <m>] [--chef <room>]
+  maitre-cli crew spawn <name> --brief "<task>" | --brief-file <path>
+                        [--model <m>] [--chef <room>] [--account <name>]
   maitre-cli crew show <room>                            a commis' report, question or error in full
   maitre-cli crew answer <room> "<text>"                 reply to a commis, or give it a follow-up
-  maitre-cli crew relink <room>                          restart a commis that stopped
+  maitre-cli crew relink <room> [--account <name>]       restart a commis, optionally on another account
   maitre-cli crew adopt <room> --into <chef>             give an orphan a new chef
   maitre-cli crew archive <room> [--discard]             remove it (--discard drops pending work)
   maitre-cli crew doctor                                 ghosts, orphans and failures, with the fix
+  maitre-cli account list | status                       accounts, in failover order
+  maitre-cli account add <name> [--current | --dir <path>]
+  maitre-cli account login <name>                        sign in to that account
+  maitre-cli account use <name>                          prefer it for new work
+  maitre-cli account reset <name>                        forget that it ran out
+  maitre-cli account remove <name>                       (its directory is kept)
   maitre-cli statusline                                  one line for Claude Code's status line
 
 Run by a commis: maitre-cli crew report "<text>", maitre-cli crew ask "<question>"`;
 
-class Usage extends Error {}
-
 const print = (...lines: string[]) => process.stdout.write(lines.join('\n') + '\n');
-
-function parse<T extends Record<string, { type: 'string' | 'boolean' }>>(args: string[], options: T, positionals: number) {
-  let parsed;
-  try {
-    parsed = parseArgs({ args, options, allowPositionals: true, strict: true });
-  } catch (err) {
-    throw new Usage((err as Error).message);
-  }
-  if (parsed.positionals.length !== positionals) throw new Usage(`expected ${positionals} argument${positionals === 1 ? '' : 's'}`);
-  return parsed;
-}
 
 // The room this process runs inside, set by `maitre-cli claude` or by a supervisor.
 function here(env: NodeJS.ProcessEnv): string {
@@ -62,14 +58,14 @@ async function crew(argv: string[], env: NodeJS.ProcessEnv): Promise<number> {
       return healthy ? 0 : 1;
     }
     case 'spawn': {
-      const { values: v, positionals } = parse(rest, { brief: { type: 'string' }, 'brief-file': { type: 'string' }, model: { type: 'string' }, chef: { type: 'string' } }, 1);
+      const { values: v, positionals } = parse(rest, { brief: { type: 'string' }, 'brief-file': { type: 'string' }, model: { type: 'string' }, chef: { type: 'string' }, account: { type: 'string' } }, 1);
       if ((v.brief === undefined) === (v['brief-file'] === undefined)) throw new Usage('give one of --brief or --brief-file');
       const brief = (v.brief ?? readFileSync(v['brief-file']!, 'utf8')).trim();
       if (!brief) throw new Usage('the brief is empty');
       const chef = v.chef ?? env.MAITRE_CLI_ROOM;
       if (!chef) throw new Error('no chef: run this inside maitre-cli claude, or pass --chef <room>');
-      const r = spawnCommis({ chef, name: positionals[0]!, brief, cwd: process.cwd(), ...(v.model ? { model: v.model } : {}) }, env);
-      print(`started ${r.room} (commis of ${r.parent}) on branch ${r.branch}`, `worktree: ${r.worktree}`);
+      const r = spawnCommis({ chef, name: positionals[0]!, brief, cwd: process.cwd(), ...(v.model ? { model: v.model } : {}), ...(v.account ? { account: v.account } : {}) }, env);
+      print(`started ${r.room} (commis of ${r.parent}) on branch ${r.branch}${r.account ? `, account ${r.account}` : ''}`, `worktree: ${r.worktree}`);
       return 0;
     }
     case 'report':
@@ -102,7 +98,8 @@ async function crew(argv: string[], env: NodeJS.ProcessEnv): Promise<number> {
       return 0;
     }
     case 'relink': {
-      print(relink(parse(rest, {}, 1).positionals[0]!, {}, env));
+      const { values, positionals } = parse(rest, { account: { type: 'string' } }, 1);
+      print(relink(positionals[0]!, values.account ? { account: values.account } : {}, env));
       return 0;
     }
     case 'adopt': {
@@ -122,16 +119,17 @@ async function crew(argv: string[], env: NodeJS.ProcessEnv): Promise<number> {
 }
 
 async function claude(argv: string[], env: NodeJS.ProcessEnv): Promise<number> {
-  let name: string | undefined;
+  const own: Record<string, string> = {};
   const rest = [...argv];
   // Only our own leading flags are ours; everything after them goes to claude.
-  while (rest[0] === '--room') {
-    rest.shift();
-    name = rest.shift();
-    if (!name) throw new Usage('--room needs a name');
+  while (rest[0] === '--room' || rest[0] === '--account') {
+    const flag = rest.shift()!;
+    const value = rest.shift();
+    if (!value) throw new Usage(`${flag} needs a name`);
+    own[flag] = value;
   }
   if (rest[0] === '--') rest.shift();
-  const room = openChef(name ?? chefName(process.cwd(), env), env);
+  const room = openChef(own['--room'] ?? chefName(process.cwd(), env), env, own['--account']);
   return runChef(room, rest, env);
 }
 
@@ -142,6 +140,8 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
       return crew(rest, env);
     case 'claude':
       return claude(rest, env);
+    case 'account':
+      return accountCommand(rest, env);
     case 'statusline': {
       if (!env.MAITRE_CLI_ROOM) return 0;
       try {

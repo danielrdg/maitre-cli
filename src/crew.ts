@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { closeSync, mkdirSync, openSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { describeMark, getAccount, marks, pickAccount, priority } from './accounts.js';
 import { loadConfig } from './config.js';
 import { ghPrCheck, git, mustGit, pendingWork, type PrCheck } from './git.js';
 import { dirs } from './paths.js';
@@ -119,6 +120,9 @@ export function spawnCommis(o: SpawnOpts, env: NodeJS.ProcessEnv = process.env, 
   if (chef.parent !== undefined) throw new Error(`${chef.room} is itself a commis of ${chef.parent}; only a session you opened can have a crew`);
   const room = assertName(`${chef.room}-${o.name}`);
   if (isOpen(readRoom(room, env))) throw new Error(`${room} is already open`);
+  const config = loadConfig(env);
+  // An account the user names is their decision, even a marked one.
+  const account = o.account !== undefined ? getAccount(config, o.account).name : pickAccount(config, marks(env))?.name;
   const top = git(o.cwd, ['rev-parse', '--show-toplevel']);
   if (!top.ok) throw new Error(`${o.cwd} is not inside a git repository`);
   const base = mustGit(top.out, ['rev-parse', 'HEAD']);
@@ -128,7 +132,7 @@ export function spawnCommis(o: SpawnOpts, env: NodeJS.ProcessEnv = process.env, 
   for (let i = 2; git(top.out, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).ok; i++) branch = `crew/${room}-${i}`;
   const worktree = join(dirs(env).state, 'worktrees', room);
   const brief = commisBrief({ room, parent: chef.room, branch }, o.brief, selfCommand(env));
-  const model = o.model ?? loadConfig(env).crew.model;
+  const model = o.model ?? config.crew.model;
   const rec: Room = {
     room,
     parent: chef.room,
@@ -142,7 +146,7 @@ export function spawnCommis(o: SpawnOpts, env: NodeJS.ProcessEnv = process.env, 
     prompt: brief,
     phase: 'starting',
     ...(model !== undefined ? { model } : {}),
-    ...(o.account !== undefined ? { account: o.account } : {}),
+    ...(account !== undefined ? { account } : {}),
   };
   mkdirSync(dirname(worktree), { recursive: true });
   mustGit(top.out, ['worktree', 'add', '-b', branch, worktree, base]);
@@ -169,6 +173,17 @@ export function ask(room: string, question: string, env: NodeJS.ProcessEnv = pro
   return updateRoom(room, () => ({ question: question.slice(0, MAX_TEXT) }), env);
 }
 
+// A room stays on the account it was born on. Resuming it there while that account is out would only fail.
+function assertAccountUsable(r: Room, env: NodeJS.ProcessEnv): void {
+  if (r.account === undefined) return;
+  const out = marks(env);
+  const mark = out[r.account];
+  if (!mark) return;
+  const other = priority(loadConfig(env)).find((a) => a.name !== r.account && !out[a.name]);
+  const hint = other ? `move it with: maitre-cli crew relink ${r.room} --account ${other.name}` : 'no other account is free';
+  throw new Error(`${r.room} is on account ${r.account}, which is ${describeMark(mark)}; ${hint}`);
+}
+
 function assertClaudeStopped(r: Room): void {
   if (alive(r.claudePid) && !supervised(r)) throw new Error(`the Claude of ${r.room} (pid ${r.claudePid}) is still running without a supervisor; stop it first`);
 }
@@ -178,6 +193,7 @@ export function answer(room: string, text: string, env: NodeJS.ProcessEnv = proc
   const r = commisOf(room, env);
   if (supervised(r) && (r.phase === 'working' || r.phase === 'starting')) throw new Error(`${room} is still working; wait for it to finish`);
   assertClaudeStopped(r);
+  assertAccountUsable(r, env);
   if (supervised(r)) killTree(r.supervisor!.pid);
   // Without a session to resume, the answer has to travel with the task.
   const prompt = r.sessionId ? text : `${r.brief}\n\nFrom the user: ${text}`;
@@ -189,6 +205,7 @@ export function answer(room: string, text: string, env: NodeJS.ProcessEnv = proc
 // names another; Claude cannot resume a session across accounts, so that starts a new one in the same worktree.
 export function relink(room: string, o: { account?: string } = {}, env: NodeJS.ProcessEnv = process.env, start: Start = startSupervisor): string {
   const r = commisOf(room, env);
+  if (o.account !== undefined) getAccount(loadConfig(env), o.account);
   const moving = o.account !== undefined && o.account !== r.account;
   if (supervised(r) && !moving) return `${room} is already running`;
   assertClaudeStopped(r);
@@ -197,6 +214,8 @@ export function relink(room: string, o: { account?: string } = {}, env: NodeJS.P
     killTree(r.supervisor!.pid);
   }
   const done = !moving && (r.phase === 'reported' || r.phase === 'napping');
+  // A finished commis only needs its supervisor back; anything else runs Claude again.
+  if (!done && !moving) assertAccountUsable(r, env);
   const prompt = moving
     ? `${r.brief}\n\nAn earlier session already worked on this task in this worktree. Check git status and git log, then continue.`
     : r.sessionId

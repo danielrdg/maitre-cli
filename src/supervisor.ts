@@ -1,6 +1,7 @@
 // One detached process per commis. It runs one Claude turn, records how it ended, and after a report waits
 // for the cooling time and archives the commis, unless that would lose work.
 import { spawn } from 'node:child_process';
+import { accountEnv, clearMark, describeMark, markExhausted } from './accounts.js';
 import { loadConfig } from './config.js';
 import { archive, BEAT_MS, MAX_TEXT, selfCommand } from './crew.js';
 import { ghPrCheck, pendingWork, type PrCheck } from './git.js';
@@ -48,6 +49,13 @@ async function turn(room: string, env: NodeJS.ProcessEnv): Promise<void> {
   const now = mine(room, env);
   if (!now) return;
   log(`turn ended: ${outcome.ok ? 'ok' : outcome.kind} ${outcome.text}`);
+  if (now.account !== undefined) {
+    if (outcome.ok) clearMark(now.account, env);
+    else if (outcome.kind === 'usage' || outcome.kind === 'credits') {
+      const mark = markExhausted(now.account, { kind: outcome.kind, text: outcome.text, ...(outcome.resetsAt !== undefined ? { resetsAt: outcome.resetsAt } : {}) }, env);
+      log(`account ${now.account} is ${describeMark(mark)}`);
+    }
+  }
   if (!outcome.ok) {
     const failure = { kind: outcome.kind, text: outcome.text.slice(0, MAX_TEXT), ...(outcome.resetsAt !== undefined ? { resetsAt: outcome.resetsAt } : {}) };
     updateRoom(room, () => ({ phase: 'failed', failure, claudePid: undefined, activity: undefined }), env);
@@ -63,6 +71,9 @@ async function turn(room: string, env: NodeJS.ProcessEnv): Promise<void> {
 function runClaude(rec: Room, env: NodeJS.ProcessEnv): Promise<Outcome> {
   const { crew } = loadConfig(env, log);
   const self = selfCommand(env);
+  // Throws if the account was removed: the commis must not fall back to some other login.
+  const account = accountEnv(rec.account, childEnv(env));
+  if (account.dropped.length > 0) log(`ignoring ${account.dropped.join(', ')} so that account ${rec.account} uses its own login`);
   const [cmd, ...pre] = claudeCommand(env);
   const args = [
     ...pre,
@@ -77,7 +88,7 @@ function runClaude(rec: Room, env: NodeJS.ProcessEnv): Promise<Outcome> {
   ];
   const reader = turnReader();
   return new Promise((done, fail) => {
-    const child = spawn(cmd!, args, { cwd: rec.worktree, env: { ...childEnv(env), MAITRE_CLI_ROOM: rec.room }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const child = spawn(cmd!, args, { cwd: rec.worktree, env: { ...account.env, MAITRE_CLI_ROOM: rec.room }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     child.on('error', fail);
     if (child.pid !== undefined) updateRoom(rec.room, () => ({ claudePid: child.pid }), env);
     let rest = '';

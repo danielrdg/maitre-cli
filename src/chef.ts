@@ -1,6 +1,7 @@
 // `maitre-cli claude`: the user's own interactive session, registered as a chef. Nothing else creates one.
 import { spawn } from 'node:child_process';
 import { basename } from 'node:path';
+import { accountEnv, describeMark, getAccount, marks, pickAccount } from './accounts.js';
 import { selfCommand } from './crew.js';
 import { loadConfig } from './config.js';
 import { alive, childEnv, claudeCommand } from './proc.js';
@@ -21,11 +22,15 @@ export function openChef(name: string, env: NodeJS.ProcessEnv, account?: string)
   assertName(name);
   const old = readRoom(name, env);
   const reopened = isOpen(old) ? old : undefined;
+  const config = loadConfig(env);
+  // A reopened room keeps its account: its conversation lives in that account's directory.
+  const chosen = account ?? reopened?.account;
+  const use = chosen !== undefined ? getAccount(config, chosen).name : pickAccount(config, marks(env))?.name;
   const room: Room = {
     room: name,
     createdAt: reopened?.createdAt ?? Date.now(),
     chefPid: process.pid,
-    ...(account !== undefined ? { account } : {}),
+    ...(use !== undefined ? { account: use } : {}),
   };
   createRoom(room, env, (r) => {
     if (!isOpen(r)) return;
@@ -57,13 +62,17 @@ export function chefArgs(room: string, args: string[], env: NodeJS.ProcessEnv): 
 }
 
 export async function runChef(room: Room, args: string[], env: NodeJS.ProcessEnv): Promise<number> {
+  const account = accountEnv(room.account, childEnv(env));
+  const mark = room.account !== undefined ? marks(env)[room.account] : undefined;
+  if (mark) process.stderr.write(`maitre-cli: account ${room.account} is ${describeMark(mark)}; --account <name> picks another\n`);
+  if (account.dropped.length > 0) process.stderr.write(`maitre-cli: ignoring ${account.dropped.join(', ')} so that account ${room.account} uses its own login\n`);
   const [cmd, ...pre] = claudeCommand(env);
   // The terminal sends Ctrl+C to both processes; it is Claude's to handle.
   const ignore = () => {};
   process.on('SIGINT', ignore);
   try {
     return await new Promise<number>((done, fail) => {
-      const child = spawn(cmd!, [...pre, ...chefArgs(room.room, args, env)], { env: { ...childEnv(env), MAITRE_CLI_ROOM: room.room }, stdio: 'inherit' });
+      const child = spawn(cmd!, [...pre, ...chefArgs(room.room, args, env)], { env: { ...account.env, MAITRE_CLI_ROOM: room.room }, stdio: 'inherit' });
       child.on('error', fail);
       child.on('close', (code) => done(code ?? 1));
     });
