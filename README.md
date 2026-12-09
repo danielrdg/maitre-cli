@@ -21,7 +21,7 @@ You work in one Claude Code session, the **chef**. It (or you) starts **commis**
 Needs Node 20 or newer, git and [Claude Code](https://claude.com/claude-code). `gh` is optional and used to check for open pull requests.
 
 ```sh
-git clone <this repository> maitre-cli
+git clone https://github.com/danielrdg/maitre-cli.git
 cd maitre-cli
 npm install
 npm link
