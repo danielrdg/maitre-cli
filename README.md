@@ -1,13 +1,163 @@
 # maitre-cli
 
-Run several Claude Code agents as a crew from your terminal, with account failover. Works without tmux or a browser.
+Run several Claude Code agents as a crew from your terminal, and switch Claude accounts when one runs out.
 
-## Install from source
+You work in one Claude Code session, the **chef**. It (or you) starts **commis**: headless `claude -p` sessions, each in its own git worktree, that report back when they are done. No tmux, no browser, no runtime dependencies.
+
+```
+╭─ maitre crew · 1 chef · 5 commis · 2 needs you ──────────────────────────────╮
+│    room               state                           account  model   age   │
+│  ▾ ▲ shop             5 crew · 2 needs you            work     -       12m   │
+│    ├─● shop-patch     working (Edit)                  work     -       4m    │
+│    ├─▲ shop-pricing   asks: Postgres or SQLite?       work     -       6m    │
+│    ├─☾ shop-docs      napping: uncommitted changes (… work     haiku   11m   │
+│    ├─✦ shop-tests     reported, archives in 8m        backup   sonnet  9m    │
+│    ╰─✘ shop-search    failed (usage): You've hit you… work     -       5m    │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+## Install
+
+Needs Node 20 or newer, git and [Claude Code](https://claude.com/claude-code). `gh` is optional and used to check for open pull requests.
 
 ```sh
+git clone <this repository> maitre-cli
+cd maitre-cli
 npm install
-npm test
 npm link
 ```
 
-Needs Node 20 or newer, git and Claude Code.
+This installs `maitre-cli` and the short alias `mtc`.
+
+## Quick start
+
+In a git repository:
+
+```sh
+maitre-cli claude
+```
+
+That is Claude Code as usual, registered as a chef. Ask it to delegate something, or start a commis yourself from another terminal:
+
+```sh
+maitre-cli crew spawn tests --chef my-repo --brief "Add tests for the cart total"
+maitre-cli crew --watch
+```
+
+The chef's name is the folder name unless you pass `--room`. Only `maitre-cli claude` creates a chef.
+
+## The crew
+
+| Command | What it does |
+|---|---|
+| `crew` | The tree. `crew --watch` keeps it open: arrows move and fold, `a` archives, `r` relinks, `q` quits |
+| `crew spawn <name> --brief "…"` | New commis. Also `--brief-file`, `--model`, `--account`, `--chef` |
+| `crew show <room>` | Report, question or error in full, also after the room was archived |
+| `crew answer <room> "…"` | Answers a question, or gives a finished commis a follow-up |
+| `crew relink <room>` | Restarts a commis that stopped. `--account <name>` moves it to another account |
+| `crew adopt <room> --into <chef>` | Gives an orphan a new chef |
+| `crew archive <room>` | Removes the worktree and keeps the branch. `--discard` drops pending work |
+| `crew doctor` | Ghosts, orphans and failures, each with the command that fixes it. Exits 1 if it finds any |
+
+| Mark | ASCII | State |
+|---|---|---|
+| `●` | `*` | working |
+| `▲` | `!` | asks you something |
+| `✦` | `+` | reported, cooling |
+| `☾` | `z` | napping, or a chef whose session is closed |
+| `◆` | `o` | starting, or a chef whose session is open |
+| `⚠` | `?` | ghost: its supervisor is not running |
+| `✘` | `x` | failed or orphan |
+
+**Reports.** A commis runs `maitre-cli crew report "…"` when it is done. If it forgets, its last message becomes the report.
+
+**Questions.** Nobody can answer a prompt inside a headless session. A commis that needs a decision runs `maitre-cli crew ask "…"` and ends its turn; `crew answer` resumes the same session with your reply. The chef session is not interrupted: look at the status line or `crew`.
+
+**Archiving.** Ten minutes after its report (`crew.coolMinutes`), a commis is archived. It stays open, napping, while it has uncommitted files, commits that are neither pushed nor merged into the branch it started from, or an open pull request. If `gh` cannot say whether a pushed branch has a pull request, it stays open too. A chef cannot be archived while it has commis, and a commis cannot start commis.
+
+**Permissions.** A commis runs with `--permission-mode acceptEdits` and nobody to approve anything else: it can edit files, `git add`, `git commit`, report and ask. Everything else that would prompt is denied. To let it run your tests, add the rule to `crew.allowedTools`.
+
+## Accounts and failover
+
+An account is a Claude Code config directory, selected with `CLAUDE_CONFIG_DIR`.
+
+```sh
+maitre-cli account add work --current     # the login you already have
+maitre-cli account add backup             # a new, empty config directory
+maitre-cli account login backup
+maitre-cli account status
+```
+
+A new directory starts empty: your settings, `CLAUDE.md`, plugins and MCP servers are not copied into it.
+
+New work goes to the active account (`account use <name>`), then down the list. When a commis hits a usage limit or an empty credit balance, that account is set aside until the reset time Claude reports, or for `failover.retryMinutes` when there is none. Then it is first in line again. `account reset <name>` clears it by hand. If every account is out, `crew spawn` fails and says why.
+
+Other errors never switch accounts: a plain 429, an overloaded server or an expired login leave the commis failed on the account it had.
+
+A room stays on the account it was born on. To move one, run `crew relink <room> --account <name>`. Claude Code cannot resume a conversation from another config directory, so the commis starts a new session in the same worktree.
+
+Failures are detected only in commis. If your own chef session hits a limit, run `maitre-cli account use backup` and open it again.
+
+For an account with its own directory, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` are removed from the environment, because they would override that account's login.
+
+`maitre-cli claude --account backup` opens a session on a specific account. Anything after `--` goes to `claude`.
+
+## Status line
+
+`maitre-cli claude` sets Claude Code's status line for that session, through `--settings`, to show the room, its account and its crew:
+
+```
+maître ▸ shop [work] ●▲☾✦✘ 5 crew ▲ 2 needs you
+```
+
+Set `"statusLine": false` to keep your own. maitre-cli never edits your Claude settings files.
+
+## Configuration
+
+`config.json` lives in `~/.config/maitre-cli` (or `$XDG_CONFIG_HOME/maitre-cli`) on Linux, `~/Library/Application Support/maitre-cli` on macOS and `%APPDATA%\maitre-cli` on Windows. Every key is optional; an invalid value is ignored with a warning.
+
+```json
+{
+  "accounts": [{ "name": "work", "current": true }, { "name": "backup" }],
+  "active": "work",
+  "failover": { "enabled": true, "retryMinutes": 60 },
+  "crew": {
+    "coolMinutes": 10,
+    "permissionMode": "acceptEdits",
+    "allowedTools": ["Bash(git add:*)", "Bash(git commit:*)", "Bash(npm test:*)"],
+    "model": "sonnet"
+  },
+  "statusLine": true
+}
+```
+
+Rooms, worktrees and logs are kept in `~/.local/state/maitre-cli` on Linux, a `state` folder next to the config on macOS and `%LOCALAPPDATA%\maitre-cli` on Windows. `MAITRE_CLI_HOME` puts everything in one folder.
+
+Colour follows the terminal (truecolor or 256) and respects `NO_COLOR` and `FORCE_COLOR`. `MAITRE_ASCII=1` draws in ASCII, which is also the default for non-UTF-8 locales and the classic Windows console.
+
+`MAITRE_CLI_CLAUDE` overrides how Claude Code is started: a path, or a JSON array such as `["node", "cli.js"]`.
+
+## What has and has not been verified
+
+`npm test` runs against a stand-in `claude` (`test/fake-claude.mjs`) that replays output captured from Claude Code 2.1.341.
+
+Checked with the real Claude Code 2.1.341 on Linux, talking to a local fake API:
+
+- the `stream-json` fields for a subscription usage limit, an empty credit balance, a bad key, a 429 and an overloaded server;
+- that `CLAUDE_CONFIG_DIR` holds the sessions, and that a session cannot be resumed from another directory;
+- a commis from start to archive, including `crew ask` through its Bash tool and `crew answer`;
+- opening a chef with the extra command-line settings.
+
+Not verified:
+
+- anything against Anthropic's API with a real account, including a real usage limit and two real logins side by side;
+- `account login`, and the status line inside an interactive session;
+- the open pull request check against a real pull request;
+- on macOS, whether Claude Code keeps a separate Keychain login for each `CLAUDE_CONFIG_DIR`. Check with `maitre-cli account status` after signing in to both;
+- macOS and Windows. The CI workflow runs the tests on both, and it has not run yet.
+
+The terminal output was checked by eye in kitty and GNOME Terminal 3.52 on Ubuntu.
+
+## License
+
+MIT
