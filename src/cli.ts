@@ -53,7 +53,7 @@ async function crew(argv: string[], env: NodeJS.ProcessEnv): Promise<number> {
     case 'watch':
       return watch(env);
     case 'doctor': {
-      const { lines, healthy } = renderDoctor(crewTree(env), paint);
+      const { lines, healthy } = renderDoctor(crewTree(env), paint, width);
       print(...lines);
       return healthy ? 0 : 1;
     }

@@ -208,6 +208,7 @@ export function relink(room: string, o: { account?: string } = {}, env: NodeJS.P
   if (o.account !== undefined) getAccount(loadConfig(env), o.account);
   const moving = o.account !== undefined && o.account !== r.account;
   if (supervised(r) && !moving) return `${room} is already running`;
+  if (r.phase === 'asking' && !moving) throw new Error(`${room} is waiting for your answer: maitre-cli crew answer ${room} "<text>"`);
   assertClaudeStopped(r);
   if (supervised(r)) {
     if (r.phase === 'working' || r.phase === 'starting') throw new Error(`${room} is still working; wait for it to finish`);

@@ -82,7 +82,7 @@ The chef's name is the folder name unless you pass `--room`. Only `maitre-cli cl
 An account is a Claude Code config directory, selected with `CLAUDE_CONFIG_DIR`.
 
 ```sh
-maitre-cli account add work --current     # the login you already have
+maitre-cli account add work --current     # the login you have now, CLAUDE_CONFIG_DIR included
 maitre-cli account add backup             # a new, empty config directory
 maitre-cli account login backup
 maitre-cli account status

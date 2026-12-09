@@ -14,6 +14,7 @@ if (files.length === 0) {
 
 // macOS's temp folder is behind a symlink and Windows' may be a short 8.3 name: git prints the real path.
 const real = realpathSync.native(tmpdir());
-const env = { ...process.env, TMPDIR: real, TEMP: real, TMP: real };
+// Git for Windows' system config turns on core.autocrlf.
+const env = { ...process.env, TMPDIR: real, TEMP: real, TMP: real, GIT_CONFIG_NOSYSTEM: '1' };
 const res = spawnSync(process.execPath, ['--test', '--test-timeout=60000', ...files], { stdio: 'inherit', env });
 process.exit(res.status ?? 1);

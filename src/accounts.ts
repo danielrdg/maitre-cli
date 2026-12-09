@@ -111,6 +111,8 @@ function editConfig(env: NodeJS.ProcessEnv, edit: (raw: Record<string, unknown>,
 export function addAccount(name: string, o: { dir?: string; current?: boolean }, env: NodeJS.ProcessEnv = process.env): void {
   assertName(name);
   if (o.dir && o.current) throw new Error('give --dir or --current, not both');
+  // "The login you have now" in a shell that exports CLAUDE_CONFIG_DIR is that directory, not ~/.claude.
+  if (o.current && env.CLAUDE_CONFIG_DIR) o = { dir: env.CLAUDE_CONFIG_DIR };
   editConfig(env, (raw, config) => {
     if (config.accounts.some((a) => a.name === name)) throw new Error(`account ${name} already exists`);
     const entry = { name, ...(o.dir ? { dir: resolve(o.dir) } : {}), ...(o.current ? { current: true } : {}) };

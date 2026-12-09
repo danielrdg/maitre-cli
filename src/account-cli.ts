@@ -70,7 +70,8 @@ export async function accountCommand(argv: string[], env: NodeJS.ProcessEnv): Pr
       addAccount(added, { ...(values.dir ? { dir: values.dir } : {}), current: values.current === true }, env);
       const dir = accountDir(getAccount(loadConfig(env), added), env);
       if (dir) mkdirSync(dir, { recursive: true });
-      print(dir ? `added ${added} (${dir}); sign in with: maitre-cli account login ${added}` : `added ${added}: your current Claude login`);
+      if (values.current) print(dir ? `added ${added}: your current Claude login, from CLAUDE_CONFIG_DIR (${dir})` : `added ${added}: your current Claude login`);
+      else print(`added ${added} (${dir}); sign in with: maitre-cli account login ${added}`);
       return 0;
     }
     case 'remove': {

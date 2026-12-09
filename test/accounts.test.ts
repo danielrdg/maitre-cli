@@ -132,6 +132,16 @@ test('credentials in the environment never override an account', () => {
   }
 });
 
+test('--current keeps the config directory the shell already points at', () => {
+  const s = sandbox();
+  try {
+    addAccount('mine', { current: true }, { ...s.env, CLAUDE_CONFIG_DIR: join(s.home, 'elsewhere') });
+    assert.deepEqual(loadConfig(s.env).accounts, [{ name: 'mine', dir: join(s.home, 'elsewhere') }]);
+  } finally {
+    s.done();
+  }
+});
+
 test('use changes the preference; the tree shows each room its account', () => {
   const s = setup();
   try {

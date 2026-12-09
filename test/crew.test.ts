@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { openChef } from '../src/chef.js';
 import { adopt, answer, archive, crewTree, diagnose, relink, spawnCommis } from '../src/crew.js';
 import { pendingWork } from '../src/git.js';
+import { alive } from '../src/proc.js';
 import { createRoom, readRoom, updateRoom, type Room } from '../src/rooms.js';
 import { supervise } from '../src/supervisor.js';
 import { sandbox, until, type Sandbox } from './sandbox.js';
@@ -115,6 +116,8 @@ test('a question blocks it; the answer resumes the same session', async () => {
     assert.equal(room(s, r.room).phase, 'asking');
     assert.equal(room(s, r.room).question, 'Postgres or SQLite?');
     assert.equal(crewTree(s.env).chefs[0]!.children[0]!.state, 'blocked');
+    assert.throws(() => relink(r.room, {}, s.env, noStart), /waiting for your answer/);
+    assert.equal(room(s, r.room).question, 'Postgres or SQLite?');
     answer(r.room, 'SQLite', s.env, noStart);
     const run = supervise(r.room, s.env, { recheckMs: 20 });
     await until(() => room(s, r.room).phase === 'reported', 'the report');
@@ -181,6 +184,24 @@ test('end to end: the CLI starts a detached supervisor that finishes on its own'
     assert.equal(room(s, 'app-e2e').report?.text, 'hi there');
     const shown = s.cli('crew', 'show', 'app-e2e');
     assert.match(shown.out, /archived[^]*report\n+hi there/, shown.err);
+  } finally {
+    s.done();
+  }
+});
+
+test('spawn returns while the commis keeps running, and discard stops both processes', async () => {
+  const s = setup();
+  try {
+    const before = Date.now();
+    // The CLI's output is a pipe here: a supervisor that inherited it would keep this call waiting.
+    const started = s.cli('crew', 'spawn', 'slow', '--chef', 'app', '--brief', '[fake:slow]');
+    assert.equal(started.code, 0, started.err);
+    assert.ok(Date.now() - before < 20_000, 'spawn did not wait for the commis');
+    await until(() => room(s, 'app-slow').claudePid !== undefined, 'claude to start');
+    const { supervisor, claudePid } = room(s, 'app-slow');
+    const gone = s.cli('crew', 'archive', 'app-slow', '--discard');
+    assert.equal(gone.code, 0, gone.err);
+    await until(() => !alive(supervisor!.pid) && !alive(claudePid), 'both processes to stop', 10_000);
   } finally {
     s.done();
   }

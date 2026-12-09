@@ -96,7 +96,7 @@ export function keys(p: Paint): string {
   return ` ${p.dim(arrows)}${p.bold('a')}${p.dim(' archive  ')}${p.bold('r')}${p.dim(' relink  ')}${p.bold('q')}${p.dim(' quit')}`;
 }
 
-export function renderDoctor(tree: Tree, p: Paint): { lines: string[]; healthy: boolean } {
+export function renderDoctor(tree: Tree, p: Paint, width = 80): { lines: string[]; healthy: boolean } {
   const g = glyphs(p.look);
   const groups = diagnose(tree);
   const lines: string[] = [];
@@ -106,7 +106,7 @@ export function renderDoctor(tree: Tree, p: Paint): { lines: string[]; healthy: 
     grp.findings.forEach((f, i) => {
       const last = i === grp.findings.length - 1;
       const sym = f.kind === 'ok' ? p.tone('green', g.ok) : f.kind === 'ghost' ? p.tone('gold', g.ghost) : p.tone('red', g.fail);
-      lines.push(`${p.tone('gold', last ? g.last : g.branch)} ${sym} ${f.room}  ${p.dim(clip(f.detail, 100, p.look))}`);
+      lines.push(clip(`${p.tone('gold', last ? g.last : g.branch)} ${sym} ${f.room}  ${p.dim(f.detail)}`, width, p.look));
       if (f.fix !== undefined) lines.push(`${last ? ' ' : p.tone('gold', g.v)}    ${p.dim('fix: ')}${p.tone('neon', f.fix)}`);
       count[f.kind]++;
     });
