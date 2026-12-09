@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { describeMark, getAccount, marks, pickAccount, priority } from './accounts.js';
 import { loadConfig } from './config.js';
 import { ghPrCheck, git, mustGit, pendingWork, type PrCheck } from './git.js';
+import { pickRepo } from './repos.js';
 import { dirs } from './paths.js';
 import { alive, killTree, onPath } from './proc.js';
 import { assertName, createRoom, isOpen, listRooms, openChildren, openRoom, readRoom, updateRoom, type Room } from './rooms.js';
@@ -111,6 +112,8 @@ export interface SpawnOpts {
   name: string;
   brief: string;
   cwd: string;
+  // A repository name or path; needed when cwd is a folder that holds several.
+  repo?: string;
   model?: string;
   account?: string;
 }
@@ -123,8 +126,9 @@ export function spawnCommis(o: SpawnOpts, env: NodeJS.ProcessEnv = process.env, 
   const config = loadConfig(env);
   // An account the user names is their decision, even a marked one.
   const account = o.account !== undefined ? getAccount(config, o.account).name : pickAccount(config, marks(env))?.name;
-  const top = git(o.cwd, ['rev-parse', '--show-toplevel']);
-  if (!top.ok) throw new Error(`${o.cwd} is not inside a git repository`);
+  const dir = pickRepo({ root: chef.cwd ?? o.cwd, cwd: o.cwd, ...(o.repo !== undefined ? { wanted: o.repo } : {}) });
+  const top = git(dir, ['rev-parse', '--show-toplevel']);
+  if (!top.ok) throw new Error(`${dir} is not inside a git repository`);
   const base = mustGit(top.out, ['rev-parse', 'HEAD']);
   const head = mustGit(top.out, ['rev-parse', '--abbrev-ref', 'HEAD']);
   // An archived commis leaves its branch behind; a new one with the same name gets the next free branch.

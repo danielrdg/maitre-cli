@@ -33,10 +33,10 @@ export function readJson(file: string): unknown {
   return JSON.parse(text.replace(/^﻿/, ''));
 }
 
-export function writeJson(file: string, value: unknown): void {
+export function writeJson(file: string, value: unknown, mode?: number): void {
   mkdirSync(dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
-  writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n');
+  writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n', { mode });
   try {
     retry(() => renameSync(tmp, file));
   } catch (err) {

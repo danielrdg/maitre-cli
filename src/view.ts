@@ -1,4 +1,5 @@
 // What the brigade looks like: the tree, the doctor and the status line.
+import { basename } from 'node:path';
 import { diagnose, needsYou, type Chef, type Node, type State, type Tree } from './crew.js';
 import { box, clean, clip, glyphs, padEnd, visibleLength, type Paint, type Tone } from './theme.js';
 
@@ -66,6 +67,8 @@ export function renderCrew(tree: Tree, o: RenderOpts): string[] {
   const cols = (a: string, b: string, c: string, d: string, e: string) =>
     padEnd(clip(a, leftW - 1, p.look), leftW) + padEnd(clip(b, stateW - 1, p.look), stateW) + padEnd(clip(c, accountW - 1, p.look), accountW) + padEnd(clip(d, modelW - 1, p.look), modelW) + e;
 
+  // A commis is labelled with its repository only when its chef has crew in more than one.
+  const spread = new Set(tree.chefs.filter((c) => new Set(c.children.map((k) => k.rec.repo)).size > 1).map((c) => c.rec.room));
   const lines = [p.dim(cols('   room', 'state', 'account', 'model', 'age'))];
   for (const r of list) {
     const n = r.node;
@@ -81,6 +84,7 @@ export function renderCrew(tree: Tree, o: RenderOpts): string[] {
       // Rounded up, so a countdown never reads "in 0m".
       if (n.state === 'reported' && n.archiveAt !== undefined) state = n.archiveAt > now ? `reported, archives in ${minutes(Math.ceil((n.archiveAt - now) / 60_000) * 60_000)}` : 'reported';
       if (needsYou(n) || n.state === 'ghost' || n.state === 'orphan') state = p.tone(TONE[n.state], state);
+      if (spread.has(n.rec.parent ?? '') && n.rec.repo) state = `${p.tone('blue', clean(basename(n.rec.repo)))}  ${state}`;
     }
     const line = cols(left(r), state, n.rec.account ?? '-', p.dim(clean(n.rec.model ?? '-')), minutes(now - n.rec.createdAt));
     lines.push(r.room === o.selected ? p.select(padEnd(line, inner)) : line);

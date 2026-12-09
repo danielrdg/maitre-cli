@@ -15,7 +15,7 @@ export const USAGE = `maitre-cli: Claude Code agents as a crew
   maitre-cli claude [--room <name>] [--account <name>] [-- <claude args>]
                                                          open your session (the chef)
   maitre-cli crew [--watch]                              the brigade, as a tree
-  maitre-cli crew spawn <name> --brief "<task>" | --brief-file <path>
+  maitre-cli crew spawn <name> --brief "<task>" | --brief-file <path> [--repo <name>]
                         [--model <m>] [--chef <room>] [--account <name>]
   maitre-cli crew show <room>                            a commis' report, question or error in full
   maitre-cli crew answer <room> "<text>"                 reply to a commis, or give it a follow-up
@@ -58,13 +58,13 @@ async function crew(argv: string[], env: NodeJS.ProcessEnv): Promise<number> {
       return healthy ? 0 : 1;
     }
     case 'spawn': {
-      const { values: v, positionals } = parse(rest, { brief: { type: 'string' }, 'brief-file': { type: 'string' }, model: { type: 'string' }, chef: { type: 'string' }, account: { type: 'string' } }, 1);
+      const { values: v, positionals } = parse(rest, { brief: { type: 'string' }, 'brief-file': { type: 'string' }, model: { type: 'string' }, chef: { type: 'string' }, account: { type: 'string' }, repo: { type: 'string' } }, 1);
       if ((v.brief === undefined) === (v['brief-file'] === undefined)) throw new Usage('give one of --brief or --brief-file');
       const brief = (v.brief ?? readFileSync(v['brief-file']!, 'utf8')).trim();
       if (!brief) throw new Usage('the brief is empty');
       const chef = v.chef ?? env.MAITRE_CLI_ROOM;
       if (!chef) throw new Error('no chef: run this inside maitre-cli claude, or pass --chef <room>');
-      const r = spawnCommis({ chef, name: positionals[0]!, brief, cwd: process.cwd(), ...(v.model ? { model: v.model } : {}), ...(v.account ? { account: v.account } : {}) }, env);
+      const r = spawnCommis({ chef, name: positionals[0]!, brief, cwd: process.cwd(), ...(v.repo ? { repo: v.repo } : {}), ...(v.model ? { model: v.model } : {}), ...(v.account ? { account: v.account } : {}) }, env);
       print(`started ${r.room} (commis of ${r.parent}) on branch ${r.branch}${r.account ? `, account ${r.account}` : ''}`, `worktree: ${r.worktree}`);
       return 0;
     }

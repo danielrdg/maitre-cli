@@ -5,6 +5,7 @@ import { accountEnv, clearMark, describeMark, markExhausted, marks, priority } f
 import { loadConfig } from './config.js';
 import { archive, BEAT_MS, MAX_TEXT, movedPrompt, selfCommand } from './crew.js';
 import { ghPrCheck, pendingWork, type PrCheck } from './git.js';
+import { inheritedMcp } from './mcp.js';
 import { childEnv, claudeCommand } from './proc.js';
 import { isOpen, readRoom, updateRoom, type Room } from './rooms.js';
 import { turnReader, type Outcome } from './signals.js';
@@ -93,6 +94,7 @@ function runClaude(rec: Room, env: NodeJS.ProcessEnv): Promise<Outcome> {
   const args = [
     ...pre,
     '-p',
+    ...inheritedMcp(rec.account, env),
     '--output-format', 'stream-json',
     '--verbose',
     '--permission-mode', crew.permissionMode,
