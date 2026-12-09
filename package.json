@@ -1,0 +1,11 @@
+{
+  "name": "maitre-cli",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Run several Claude Code agents as a crew from your terminal, with account failover.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  }
+}
