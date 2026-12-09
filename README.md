@@ -90,11 +90,11 @@ maitre-cli account status
 
 A new directory starts empty: your settings, `CLAUDE.md`, plugins and MCP servers are not copied into it.
 
-New work goes to the active account (`account use <name>`), then down the list. When a commis hits a usage limit or an empty credit balance, that account is set aside until the reset time Claude reports, or for `failover.retryMinutes` when there is none. Then it is first in line again. `account reset <name>` clears it by hand. If every account is out, `crew spawn` fails and says why.
+New work goes to the active account (`account use <name>`), then down the list. When a commis hits a usage limit or an empty credit balance, that account is set aside until the reset time Claude reports, or for `failover.retryMinutes` when there is none. Then it is first in line again. The commis that hit it moves to the next free account by itself and carries on in the same worktree. `account reset <name>` clears it by hand. If every account is out, `crew spawn` fails and says why.
 
 Other errors never switch accounts: a plain 429, an overloaded server or an expired login leave the commis failed on the account it had.
 
-A room stays on the account it was born on. To move one, run `crew relink <room> --account <name>`. Claude Code cannot resume a conversation from another config directory, so the commis starts a new session in the same worktree.
+Claude Code cannot resume a conversation from another config directory, so a commis that moves starts a new session: it gets its task again and reads what is already in the worktree. You can move one by hand with `crew relink <room> --account <name>`. With `"failover": { "enabled": false }`, nothing moves by itself.
 
 Failures are detected only in commis. If your own chef session hits a limit, run `maitre-cli account use backup` and open it again.
 

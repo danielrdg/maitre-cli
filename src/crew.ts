@@ -201,6 +201,14 @@ export function answer(room: string, text: string, env: NodeJS.ProcessEnv = proc
   start(room, env);
 }
 
+// A session cannot follow the commis to another account: the new one gets the task again, plus the last thing
+// the user said if that was not the task itself.
+export function movedPrompt(r: Room): string {
+  const task = r.brief ?? '';
+  const last = r.prompt && r.prompt !== task ? (r.prompt.startsWith(task) ? r.prompt.slice(task.length) : r.prompt).trim() : '';
+  return `${task}\n\nAn earlier session already worked on this task in this worktree. Check git status and git log, then continue.${last ? `\n\nThe last message it was given:\n${last}` : ''}`;
+}
+
 // Brings back a commis whose supervisor died or whose turn failed. It stays on its account unless the user
 // names another; Claude cannot resume a session across accounts, so that starts a new one in the same worktree.
 export function relink(room: string, o: { account?: string } = {}, env: NodeJS.ProcessEnv = process.env, start: Start = startSupervisor): string {
@@ -218,7 +226,7 @@ export function relink(room: string, o: { account?: string } = {}, env: NodeJS.P
   // A finished commis only needs its supervisor back; anything else runs Claude again.
   if (!done && !moving) assertAccountUsable(r, env);
   const prompt = moving
-    ? `${r.brief}\n\nAn earlier session already worked on this task in this worktree. Check git status and git log, then continue.`
+    ? movedPrompt(r)
     : r.sessionId
       ? 'Your session was interrupted. Check where you were and finish the task.'
       : (r.prompt ?? r.brief);
