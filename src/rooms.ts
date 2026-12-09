@@ -1,0 +1,105 @@
+// The registry: one JSON file per room. `parent` is written by a spawn or an adopt and by nothing else, so
+// no session has to remember who its chef is.
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { dirs } from './paths.js';
+import { readJson, withLock, writeJson } from './store.js';
+
+export type Phase = 'starting' | 'working' | 'asking' | 'reported' | 'napping' | 'failed';
+export type FailureKind = 'usage' | 'credits' | 'auth' | 'throttled' | 'error';
+
+export interface Room {
+  room: string;
+  // Absent for a chef, a session the user opened.
+  parent?: string;
+  createdAt: number;
+  archivedAt?: number;
+  account?: string;
+  model?: string;
+  // Chef: the pid of the `maitre-cli claude` process holding the session.
+  chefPid?: number;
+  // Commis only, from here down.
+  repo?: string;
+  worktree?: string;
+  branch?: string;
+  base?: string;
+  baseBranch?: string;
+  sessionId?: string;
+  brief?: string;
+  // The message the next turn starts with.
+  prompt?: string;
+  phase?: Phase;
+  supervisor?: { pid: number; beatAt: number };
+  claudePid?: number;
+  activity?: string;
+  question?: string;
+  report?: { at: number; text: string };
+  failure?: { kind: FailureKind; text: string; resetsAt?: number };
+  napReason?: string;
+}
+
+const NAME = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?$/;
+export const validName = (name: string): boolean => NAME.test(name) && !name.includes('..');
+
+export function assertName(name: string): string {
+  if (!validName(name)) throw new Error(`invalid room name "${name}": use letters, digits, ".", "_" and "-"`);
+  return name;
+}
+
+const roomsDir = (env: NodeJS.ProcessEnv) => join(dirs(env).state, 'rooms');
+export const roomFile = (name: string, env: NodeJS.ProcessEnv = process.env): string => join(roomsDir(env), `${assertName(name)}.json`);
+
+export function readRoom(name: string, env: NodeJS.ProcessEnv = process.env): Room | undefined {
+  return readJson(roomFile(name, env)) as Room | undefined;
+}
+
+export const isOpen = (r: Room | undefined): r is Room => r !== undefined && r.archivedAt === undefined;
+
+export function openRoom(name: string, env: NodeJS.ProcessEnv = process.env): Room {
+  const r = readRoom(name, env);
+  if (!isOpen(r)) throw new Error(`no open room named ${name}`);
+  return r;
+}
+
+export function listRooms(env: NodeJS.ProcessEnv = process.env): Room[] {
+  let files: string[];
+  try {
+    files = readdirSync(roomsDir(env));
+  } catch {
+    return [];
+  }
+  const rooms: Room[] = [];
+  for (const f of files.sort()) {
+    if (!f.endsWith('.json')) continue;
+    try {
+      const r = readJson(join(roomsDir(env), f)) as Room | undefined;
+      if (r && typeof r.room === 'string' && validName(r.room)) rooms.push(r);
+    } catch {
+      process.stderr.write(`maitre-cli: skipping unreadable room file ${join(roomsDir(env), f)}\n`);
+    }
+  }
+  return rooms.sort((a, b) => a.createdAt - b.createdAt);
+}
+
+export const openChildren = (chef: string, env: NodeJS.ProcessEnv = process.env): Room[] => listRooms(env).filter((r) => r.parent === chef && isOpen(r));
+
+// Creates or replaces. `check` runs under the same lock, to refuse a name that is taken.
+export function createRoom(room: Room, env: NodeJS.ProcessEnv = process.env, check: (old: Room | undefined) => void = () => {}): void {
+  const file = roomFile(room.room, env);
+  withLock(file, () => {
+    check(readJson(file) as Room | undefined);
+    writeJson(file, room);
+  });
+}
+
+// Read, change and write under the lock. A key set to undefined is removed.
+export function updateRoom(name: string, change: (r: Room) => Partial<Room>, env: NodeJS.ProcessEnv = process.env): Room {
+  const file = roomFile(name, env);
+  return withLock(file, () => {
+    const old = readJson(file) as Room | undefined;
+    if (old === undefined) throw new Error(`no room named ${name}`);
+    const next = { ...old, ...change(old) };
+    writeJson(file, next);
+    return next;
+  });
+}
