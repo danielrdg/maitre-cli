@@ -1,0 +1,312 @@
+// The brigade. A chef is a session the user opened; a commis is a headless Claude in its own git worktree,
+// watched by one detached supervisor process. Depth is one: a commis cannot have a crew.
+import { spawn } from 'node:child_process';
+import { closeSync, mkdirSync, openSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describeMark, getAccount, marks, pickAccount, priority } from './accounts.js';
+import { loadConfig } from './config.js';
+import { ghPrCheck, git, mustGit, pendingWork, type PrCheck } from './git.js';
+import { dirs } from './paths.js';
+import { alive, killTree, onPath } from './proc.js';
+import { assertName, createRoom, isOpen, listRooms, openChildren, openRoom, readRoom, updateRoom, type Room } from './rooms.js';
+import { clean } from './theme.js';
+
+export const BEAT_MS = 5_000;
+const STALE_MS = 60_000;
+export const MAX_TEXT = 4_000;
+
+export const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'maitre-cli.js');
+
+// How a Claude session should call this program.
+export const selfCommand = (env: NodeJS.ProcessEnv = process.env): string =>
+  onPath('maitre-cli', env) ? 'maitre-cli' : `"${process.execPath}" "${BIN}"`.replaceAll('\\', '/');
+
+export const logFile = (room: string, env: NodeJS.ProcessEnv = process.env): string => join(dirs(env).state, 'logs', `${assertName(room)}.log`);
+
+// ---- state ----------------------------------------------------------------------------------------------
+
+export type State = 'open' | 'away' | 'starting' | 'working' | 'blocked' | 'reported' | 'napping' | 'failed' | 'ghost' | 'orphan';
+
+export interface Node {
+  rec: Room;
+  state: State;
+  detail: string;
+  // When a reported commis may be archived.
+  archiveAt?: number;
+}
+
+export interface Chef extends Node {
+  children: Node[];
+}
+
+export interface Tree {
+  chefs: Chef[];
+  orphans: Node[];
+}
+
+// A pid alone can be reused by another program, so the heartbeat has to be fresh too.
+export const supervised = (r: Room, now: number = Date.now()): boolean => r.supervisor !== undefined && now - r.supervisor.beatAt < STALE_MS && alive(r.supervisor.pid);
+
+export function classify(rec: Room, o: { now: number; coolMs: number; parentOpen: boolean; running?: boolean }): Omit<Node, 'rec'> {
+  if (rec.parent === undefined) return alive(rec.chefPid) ? { state: 'open', detail: 'open' } : { state: 'away', detail: 'session closed' };
+  if (!o.parentOpen) return { state: 'orphan', detail: `its chef ${rec.parent} is gone` };
+  if (rec.phase === 'asking') return { state: 'blocked', detail: `asks: ${clean(rec.question ?? '')}` };
+  if (rec.phase === 'failed') return { state: 'failed', detail: `failed (${rec.failure?.kind}): ${clean(rec.failure?.text ?? '')}` };
+  if (!(o.running ?? supervised(rec, o.now))) return { state: 'ghost', detail: 'its supervisor is not running' };
+  if (rec.phase === 'reported') {
+    const archiveAt = (rec.report?.at ?? o.now) + o.coolMs;
+    return { state: 'reported', detail: 'reported', archiveAt };
+  }
+  if (rec.phase === 'napping') return { state: 'napping', detail: `napping: ${rec.napReason}` };
+  if (rec.phase === 'working') return { state: 'working', detail: rec.activity ? `working (${clean(rec.activity)})` : 'working' };
+  return { state: 'starting', detail: 'starting' };
+}
+
+export function crewTree(env: NodeJS.ProcessEnv = process.env, now: number = Date.now()): Tree {
+  const coolMs = loadConfig(env).crew.coolMinutes * 60_000;
+  const open = listRooms(env).filter(isOpen);
+  const chefNames = new Set(open.filter((r) => r.parent === undefined).map((r) => r.room));
+  const node = (rec: Room, parentOpen: boolean): Node => ({ rec, ...classify(rec, { now, coolMs, parentOpen }) });
+  return {
+    chefs: open.filter((r) => r.parent === undefined).map((r) => ({ ...node(r, true), children: open.filter((k) => k.parent === r.room).map((k) => node(k, true)) })),
+    orphans: open.filter((r) => r.parent !== undefined && !chefNames.has(r.parent)).map((r) => node(r, false)),
+  };
+}
+
+export const needsYou = (n: Node): boolean => n.state === 'blocked' || n.state === 'failed';
+
+// ---- commands -------------------------------------------------------------------------------------------
+
+export function startSupervisor(room: string, env: NodeJS.ProcessEnv = process.env): void {
+  const log = logFile(room, env);
+  mkdirSync(dirname(log), { recursive: true });
+  const fd = openSync(log, 'a');
+  try {
+    const child = spawn(process.execPath, [BIN, '_supervise', room], { cwd: dirs(env).state, env, detached: true, stdio: ['ignore', fd, fd], windowsHide: true });
+    child.unref();
+    if (child.pid !== undefined) updateRoom(room, () => ({ supervisor: { pid: child.pid!, beatAt: Date.now() } }), env);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export type Start = typeof startSupervisor;
+
+export function commisBrief(r: { room: string; parent: string; branch: string }, task: string, self: string): string {
+  return [
+    `You are ${r.room}, a commis of the chef session "${r.parent}". You work alone in this git worktree, on branch ${r.branch}.`,
+    'Nobody is watching this session and nobody can answer a prompt while you run.',
+    `- If you need a decision from the user, run \`${self} crew ask "<question>"\` and end your turn. The answer arrives as your next message.`,
+    `- When you are done, run \`${self} crew report "<what you did, what is left>"\` once.`,
+    '- Commit your work. Do not push or open a pull request unless the task asks for it.',
+    '',
+    'Task:',
+    task,
+  ].join('\n');
+}
+
+export interface SpawnOpts {
+  chef: string;
+  name: string;
+  brief: string;
+  cwd: string;
+  model?: string;
+  account?: string;
+}
+
+export function spawnCommis(o: SpawnOpts, env: NodeJS.ProcessEnv = process.env, start: Start = startSupervisor): Room {
+  const chef = openRoom(o.chef, env);
+  if (chef.parent !== undefined) throw new Error(`${chef.room} is itself a commis of ${chef.parent}; only a session you opened can have a crew`);
+  const room = assertName(`${chef.room}-${o.name}`);
+  if (isOpen(readRoom(room, env))) throw new Error(`${room} is already open`);
+  const config = loadConfig(env);
+  // An account the user names is their decision, even a marked one.
+  const account = o.account !== undefined ? getAccount(config, o.account).name : pickAccount(config, marks(env))?.name;
+  const top = git(o.cwd, ['rev-parse', '--show-toplevel']);
+  if (!top.ok) throw new Error(`${o.cwd} is not inside a git repository`);
+  const base = mustGit(top.out, ['rev-parse', 'HEAD']);
+  const head = mustGit(top.out, ['rev-parse', '--abbrev-ref', 'HEAD']);
+  // An archived commis leaves its branch behind; a new one with the same name gets the next free branch.
+  let branch = `crew/${room}`;
+  for (let i = 2; git(top.out, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).ok; i++) branch = `crew/${room}-${i}`;
+  const worktree = join(dirs(env).state, 'worktrees', room);
+  const brief = commisBrief({ room, parent: chef.room, branch }, o.brief, selfCommand(env));
+  const model = o.model ?? config.crew.model;
+  const rec: Room = {
+    room,
+    parent: chef.room,
+    createdAt: Date.now(),
+    repo: top.out,
+    worktree,
+    branch,
+    base,
+    ...(head !== 'HEAD' ? { baseBranch: head } : {}),
+    brief,
+    prompt: brief,
+    phase: 'starting',
+    ...(model !== undefined ? { model } : {}),
+    ...(account !== undefined ? { account } : {}),
+  };
+  mkdirSync(dirname(worktree), { recursive: true });
+  mustGit(top.out, ['worktree', 'add', '-b', branch, worktree, base]);
+  createRoom(rec, env, (old) => {
+    if (isOpen(old)) throw new Error(`${room} is already open`);
+  });
+  start(room, env);
+  return rec;
+}
+
+function commisOf(name: string, env: NodeJS.ProcessEnv): Room {
+  const r = openRoom(name, env);
+  if (r.parent === undefined) throw new Error(`${name} is not a commis`);
+  return r;
+}
+
+export function report(room: string, text: string, env: NodeJS.ProcessEnv = process.env): Room {
+  commisOf(room, env);
+  return updateRoom(room, () => ({ report: { at: Date.now(), text: text.slice(0, MAX_TEXT) } }), env);
+}
+
+export function ask(room: string, question: string, env: NodeJS.ProcessEnv = process.env): Room {
+  commisOf(room, env);
+  return updateRoom(room, () => ({ question: question.slice(0, MAX_TEXT) }), env);
+}
+
+// A room stays on the account it was born on. Resuming it there while that account is out would only fail.
+function assertAccountUsable(r: Room, env: NodeJS.ProcessEnv): void {
+  if (r.account === undefined) return;
+  const out = marks(env);
+  const mark = out[r.account];
+  if (!mark) return;
+  const other = priority(loadConfig(env)).find((a) => a.name !== r.account && !out[a.name]);
+  const hint = other ? `move it with: maitre-cli crew relink ${r.room} --account ${other.name}` : 'no other account is free';
+  throw new Error(`${r.room} is on account ${r.account}, which is ${describeMark(mark)}; ${hint}`);
+}
+
+function assertClaudeStopped(r: Room): void {
+  if (alive(r.claudePid) && !supervised(r)) throw new Error(`the Claude of ${r.room} (pid ${r.claudePid}) is still running without a supervisor; stop it first`);
+}
+
+// Starts a new turn with a message from the user: the answer to a question, or a follow-up.
+export function answer(room: string, text: string, env: NodeJS.ProcessEnv = process.env, start: Start = startSupervisor): void {
+  const r = commisOf(room, env);
+  if (supervised(r) && (r.phase === 'working' || r.phase === 'starting')) throw new Error(`${room} is still working; wait for it to finish`);
+  assertClaudeStopped(r);
+  assertAccountUsable(r, env);
+  if (supervised(r)) killTree(r.supervisor!.pid);
+  // Without a session to resume, the answer has to travel with the task.
+  const prompt = r.sessionId ? text : `${r.brief}\n\nFrom the user: ${text}`;
+  updateRoom(room, () => ({ prompt, phase: 'starting', question: undefined, report: undefined, failure: undefined, napReason: undefined, supervisor: undefined }), env);
+  start(room, env);
+}
+
+// Brings back a commis whose supervisor died or whose turn failed. It stays on its account unless the user
+// names another; Claude cannot resume a session across accounts, so that starts a new one in the same worktree.
+export function relink(room: string, o: { account?: string } = {}, env: NodeJS.ProcessEnv = process.env, start: Start = startSupervisor): string {
+  const r = commisOf(room, env);
+  if (o.account !== undefined) getAccount(loadConfig(env), o.account);
+  const moving = o.account !== undefined && o.account !== r.account;
+  if (supervised(r) && !moving) return `${room} is already running`;
+  if (r.phase === 'asking' && !moving) throw new Error(`${room} is waiting for your answer: maitre-cli crew answer ${room} "<text>"`);
+  assertClaudeStopped(r);
+  if (supervised(r)) {
+    if (r.phase === 'working' || r.phase === 'starting') throw new Error(`${room} is still working; wait for it to finish`);
+    killTree(r.supervisor!.pid);
+  }
+  const done = !moving && (r.phase === 'reported' || r.phase === 'napping');
+  // A finished commis only needs its supervisor back; anything else runs Claude again.
+  if (!done && !moving) assertAccountUsable(r, env);
+  const prompt = moving
+    ? `${r.brief}\n\nAn earlier session already worked on this task in this worktree. Check git status and git log, then continue.`
+    : r.sessionId
+      ? 'Your session was interrupted. Check where you were and finish the task.'
+      : (r.prompt ?? r.brief);
+  updateRoom(
+    room,
+    () => ({
+      supervisor: undefined,
+      claudePid: undefined,
+      ...(done ? {} : { prompt, phase: 'starting', failure: undefined, question: undefined, report: undefined, napReason: undefined }),
+      ...(moving ? { account: o.account, sessionId: undefined } : {}),
+    }),
+    env,
+  );
+  start(room, env);
+  return moving ? `${room} restarted on account ${o.account}` : `${room} restarted`;
+}
+
+export function adopt(room: string, chef: string, env: NodeJS.ProcessEnv = process.env): string {
+  const rec = openRoom(room, env);
+  const to = openRoom(chef, env);
+  if (room === chef) throw new Error('a room cannot be its own chef');
+  if (to.parent !== undefined) throw new Error(`${chef} is itself a commis`);
+  if (rec.parent === undefined) throw new Error(`${room} is a session you opened; only a commis can be adopted`);
+  updateRoom(rec.room, () => ({ parent: chef }), env);
+  return `${room} now belongs to ${chef}`;
+}
+
+export function archive(room: string, o: { discard?: boolean; prCheck?: PrCheck } = {}, env: NodeJS.ProcessEnv = process.env): string {
+  const r = openRoom(room, env);
+  if (r.parent === undefined) {
+    const kids = openChildren(room, env);
+    if (kids.length > 0) throw new Error(`${room} still has an open crew (${kids.map((k) => k.room).join(', ')}); archive them first`);
+    if (alive(r.chefPid)) throw new Error(`${room} is open in a terminal; quit that Claude session first`);
+    updateRoom(room, () => ({ archivedAt: Date.now() }), env);
+    return `archived ${room}`;
+  }
+  if (!o.discard) {
+    if (supervised(r) && (r.phase === 'working' || r.phase === 'starting')) throw new Error(`${room} is still working`);
+    assertClaudeStopped(r);
+    const pending = pendingWork(r, o.prCheck ?? ghPrCheck);
+    if (pending) throw new Error(`${room} has pending work: ${pending} (--discard removes the worktree anyway)`);
+  }
+  if (r.supervisor && r.supervisor.pid !== process.pid && supervised(r)) killTree(r.supervisor.pid);
+  if (o.discard && r.claudePid !== undefined) killTree(r.claudePid);
+  removeWorktree(r, o.discard === true);
+  updateRoom(room, () => ({ archivedAt: Date.now(), supervisor: undefined, claudePid: undefined }), env);
+  return `archived ${room}${r.branch ? ` (branch ${r.branch} kept)` : ''}`;
+}
+
+function removeWorktree(r: Room, force: boolean): void {
+  if (!r.repo || !r.worktree) return;
+  const done = git(r.repo, ['worktree', 'remove', ...(force ? ['--force'] : []), r.worktree]);
+  if (done.ok) return;
+  if (!force && !/is not a working tree|No such file/i.test(done.err)) throw new Error(`could not remove the worktree: ${done.err}`);
+  rmSync(r.worktree, { recursive: true, force: true });
+  git(r.repo, ['worktree', 'prune']);
+}
+
+// ---- doctor ---------------------------------------------------------------------------------------------
+
+export interface Finding {
+  room: string;
+  kind: 'ok' | 'ghost' | 'orphan' | 'failed';
+  detail: string;
+  fix?: string;
+}
+
+export function diagnose(tree: Tree): { chef: string; findings: Finding[] }[] {
+  const of = (n: Node): Finding => {
+    const room = n.rec.room;
+    if (n.state === 'ghost') return { room, kind: 'ghost', detail: `ghost: ${n.detail}`, fix: `maitre-cli crew relink ${room}` };
+    if (n.state === 'orphan') {
+      const to = tree.chefs[0]?.rec.room ?? '<chef>';
+      return { room, kind: 'orphan', detail: `orphan: ${n.detail}`, fix: `maitre-cli crew adopt ${room} --into ${to}` };
+    }
+    if (n.state === 'failed') {
+      const kind = n.rec.failure?.kind;
+      const fix =
+        kind === 'auth'
+          ? `maitre-cli account login ${n.rec.account ?? '<name>'}, then maitre-cli crew relink ${room}`
+          : kind === 'usage' || kind === 'credits'
+            ? `maitre-cli crew relink ${room} --account <other>, or relink after the account recovers`
+            : `maitre-cli crew relink ${room}`;
+      return { room, kind: 'failed', detail: n.detail, fix };
+    }
+    return { room, kind: 'ok', detail: n.detail };
+  };
+  const groups = tree.chefs.filter((c) => c.children.length > 0).map((c) => ({ chef: c.rec.room, findings: c.children.map(of) }));
+  if (tree.orphans.length > 0) groups.push({ chef: '(no chef)', findings: tree.orphans.map(of) });
+  return groups;
+}

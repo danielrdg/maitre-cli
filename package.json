@@ -7,5 +7,22 @@
   "license": "MIT",
   "engines": {
     "node": ">=20"
+  },
+  "bin": {
+    "maitre-cli": "bin/maitre-cli.js",
+    "mtc": "bin/maitre-cli.js"
+  },
+  "files": [
+    "bin",
+    "dist/src"
+  ],
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "npm run build && node scripts/run-tests.mjs",
+    "prepare": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "typescript": "^5"
   }
 }

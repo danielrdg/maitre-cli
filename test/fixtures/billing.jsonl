@@ -1,0 +1,3 @@
+{"type": "system", "subtype": "init", "session_id": "00000000-0000-4000-8000-000000000000"}
+{"type": "assistant", "parent_tool_use_id": null, "session_id": "00000000-0000-4000-8000-000000000000", "error": "billing_error", "is_api_error_message": true, "api_error_status": 400, "api_error_type": "invalid_request_error", "message": {"role": "assistant", "content": [{"type": "text", "text": "Credit balance is too low"}]}}
+{"session_id": "00000000-0000-4000-8000-000000000000", "permission_denials": [], "terminal_reason": "api_error", "is_error": true, "num_turns": 1, "subtype": "success", "api_error_status": 400, "api_error_type": "invalid_request_error", "result": "Credit balance is too low", "type": "result"}

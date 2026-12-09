@@ -1,0 +1,86 @@
+// `maitre-cli claude`: the user's own interactive session, registered as a chef. Nothing else creates one.
+import { spawn } from 'node:child_process';
+import { basename } from 'node:path';
+import { accountEnv, describeMark, getAccount, marks, pickAccount } from './accounts.js';
+import { selfCommand } from './crew.js';
+import { loadConfig } from './config.js';
+import { alive, childEnv, claudeCommand } from './proc.js';
+import { assertName, createRoom, isOpen, openChildren, readRoom, updateRoom, validName, type Room } from './rooms.js';
+
+// A free room name from the folder: "app", then "app-2" while "app" is open in another terminal.
+export function chefName(cwd: string, env: NodeJS.ProcessEnv): string {
+  const slug = basename(cwd).replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+  const base = validName(slug) ? slug : 'chef';
+  for (let i = 1; ; i++) {
+    const name = i === 1 ? base : `${base}-${i}`;
+    const r = readRoom(name, env);
+    if (!isOpen(r) || (r.parent === undefined && !alive(r.chefPid))) return name;
+  }
+}
+
+export function openChef(name: string, env: NodeJS.ProcessEnv, account?: string): Room {
+  assertName(name);
+  const old = readRoom(name, env);
+  const reopened = isOpen(old) ? old : undefined;
+  const config = loadConfig(env);
+  // A reopened room keeps its account: its conversation lives in that account's directory.
+  const chosen = account ?? reopened?.account;
+  const use = chosen !== undefined ? getAccount(config, chosen).name : pickAccount(config, marks(env))?.name;
+  const room: Room = {
+    room: name,
+    createdAt: reopened?.createdAt ?? Date.now(),
+    chefPid: process.pid,
+    ...(use !== undefined ? { account: use } : {}),
+  };
+  createRoom(room, env, (r) => {
+    if (!isOpen(r)) return;
+    if (r.parent !== undefined) throw new Error(`${name} is a commis of ${r.parent}`);
+    if (alive(r.chefPid) && r.chefPid !== process.pid) throw new Error(`${name} is already open in another terminal`);
+  });
+  return room;
+}
+
+const guide = (self: string, room: string) =>
+  [
+    `This session is the chef room "${room}" of maitre-cli. When the user asks you to delegate, you can start headless Claude sessions (commis), each in its own git worktree:`,
+    `  ${self} crew spawn <short-name> --brief "<complete task>" [--model <model>]`,
+    `  ${self} crew            (their state)`,
+    `  ${self} crew show <room> (a report or a question in full)`,
+    `  ${self} crew answer <room> "<reply>"`,
+    'A commis sees only its brief and the committed state of the repository. Bring their questions to the user.',
+  ].join('\n');
+
+export function chefArgs(room: string, args: string[], env: NodeJS.ProcessEnv): string[] {
+  const self = selfCommand(env);
+  const out = [...args];
+  const has = (flag: string) => args.some((a) => a === flag || a.startsWith(`${flag}=`));
+  // Passed on the command line so the user's own settings files stay untouched.
+  const extra: string[] = [];
+  if (loadConfig(env).statusLine && !has('--settings')) extra.push('--settings', JSON.stringify({ statusLine: { type: 'command', command: `${self} statusline` } }));
+  if (!has('--append-system-prompt')) extra.push('--append-system-prompt', guide(self, room));
+  return [...extra, ...out];
+}
+
+export async function runChef(room: Room, args: string[], env: NodeJS.ProcessEnv): Promise<number> {
+  const account = accountEnv(room.account, childEnv(env));
+  const mark = room.account !== undefined ? marks(env)[room.account] : undefined;
+  if (mark) process.stderr.write(`maitre-cli: account ${room.account} is ${describeMark(mark)}; --account <name> picks another\n`);
+  if (account.dropped.length > 0) process.stderr.write(`maitre-cli: ignoring ${account.dropped.join(', ')} so that account ${room.account} uses its own login\n`);
+  const [cmd, ...pre] = claudeCommand(env);
+  // The terminal sends Ctrl+C to both processes; it is Claude's to handle.
+  const ignore = () => {};
+  process.on('SIGINT', ignore);
+  try {
+    return await new Promise<number>((done, fail) => {
+      const child = spawn(cmd!, [...pre, ...chefArgs(room.room, args, env)], { env: { ...account.env, MAITRE_CLI_ROOM: room.room }, stdio: 'inherit' });
+      child.on('error', fail);
+      child.on('close', (code) => done(code ?? 1));
+    });
+  } finally {
+    process.off('SIGINT', ignore);
+    // A chef with an open crew stays on the books until the crew is gone.
+    const kids = openChildren(room.room, env).length;
+    updateRoom(room.room, () => ({ chefPid: undefined, ...(kids === 0 ? { archivedAt: Date.now() } : {}) }), env);
+    if (kids > 0) process.stderr.write(`maitre-cli: ${room.room} still has ${kids} commis; see maitre-cli crew\n`);
+  }
+}
