@@ -4,7 +4,7 @@ import { accountCommand } from './account-cli.js';
 import { parse, Usage } from './args.js';
 import { chefName, openChef, runChef } from './chef.js';
 import { adopt, answer, archive, ask, crewTree, logFile, relink, report, spawnCommis } from './crew.js';
-import { openRoom } from './rooms.js';
+import { readRoom } from './rooms.js';
 import { supervise } from './supervisor.js';
 import { clean, lookOf, painter } from './theme.js';
 import { renderCrew, renderDoctor, statusLine } from './view.js';
@@ -84,10 +84,13 @@ async function crew(argv: string[], env: NodeJS.ProcessEnv): Promise<number> {
       return 0;
     }
     case 'show': {
-      const r = openRoom(parse(rest, {}, 1).positionals[0]!, env);
+      // Archived rooms too: the report is usually read after the commis is gone.
+      const name = parse(rest, {}, 1).positionals[0]!;
+      const r = readRoom(name, env);
+      if (!r) throw new Error(`no room named ${name}`);
       const block = (title: string, text: string | undefined) => (text ? ['', paint.tone('gold', title), ...text.split('\n').map(clean)] : []);
       print(
-        paint.bold(r.room) + (r.parent ? paint.dim(`  commis of ${r.parent}`) : paint.dim('  chef')),
+        paint.bold(r.room) + paint.dim(`  ${r.parent ? `commis of ${r.parent}` : 'chef'}${r.archivedAt ? ', archived' : ''}`),
         ...(r.worktree ? [`worktree: ${r.worktree}`, `branch:   ${r.branch}`, `log:      ${logFile(r.room, env)}`] : []),
         ...(r.account ? [`account:  ${r.account}`] : []),
         ...block('question', r.question),

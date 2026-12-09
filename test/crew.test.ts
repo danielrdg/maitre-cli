@@ -179,6 +179,8 @@ test('end to end: the CLI starts a detached supervisor that finishes on its own'
     assert.equal(started.code, 0, started.err);
     await until(() => room(s, 'app-e2e').archivedAt !== undefined, 'the supervisor to archive it');
     assert.equal(room(s, 'app-e2e').report?.text, 'hi there');
+    const shown = s.cli('crew', 'show', 'app-e2e');
+    assert.match(shown.out, /archived[^]*report\n+hi there/, shown.err);
   } finally {
     s.done();
   }

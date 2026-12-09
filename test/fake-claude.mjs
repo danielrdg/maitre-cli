@@ -34,6 +34,8 @@ if (args[0] === 'auth') {
 
 if (!args.includes('-p')) {
   record({ interactive: true });
+  // Keeps a pretend session open for demos.
+  await new Promise((r) => setTimeout(r, Number(process.env.FAKE_CLAUDE_HOLD_MS ?? 0)));
   process.exit(0);
 }
 

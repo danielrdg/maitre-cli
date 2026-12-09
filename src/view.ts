@@ -69,6 +69,8 @@ export function renderCrew(tree: Tree, o: RenderOpts): string[] {
   const lines = [p.dim(cols('   room', 'state', 'account', 'model', 'age'))];
   for (const r of list) {
     const n = r.node;
+    // Orphans get a heading, so they do not read as the last chef's crew.
+    if (n.rec.room === tree.orphans[0]?.rec.room) lines.push(p.dim('   (no chef)'));
     let state = n.detail;
     if (r.depth === 0) {
       const kids = (n as Chef).children;
@@ -76,7 +78,8 @@ export function renderCrew(tree: Tree, o: RenderOpts): string[] {
       state = `${n.state === 'away' ? 'closed, ' : ''}${kids.length} crew${hot > 0 ? ` ${g.dot} ${hot} needs you` : ''}`;
       if (hot > 0) state = p.tone('red', state);
     } else {
-      if (n.state === 'reported' && n.archiveAt !== undefined) state = n.archiveAt > now ? `reported, archives in ${minutes(n.archiveAt - now)}` : 'reported';
+      // Rounded up, so a countdown never reads "in 0m".
+      if (n.state === 'reported' && n.archiveAt !== undefined) state = n.archiveAt > now ? `reported, archives in ${minutes(Math.ceil((n.archiveAt - now) / 60_000) * 60_000)}` : 'reported';
       if (needsYou(n) || n.state === 'ghost' || n.state === 'orphan') state = p.tone(TONE[n.state], state);
     }
     const line = cols(left(r), state, n.rec.account ?? '-', p.dim(clean(n.rec.model ?? '-')), minutes(now - n.rec.createdAt));
