@@ -34,17 +34,22 @@ function setup(work = 'ok', backup = 'ok'): Sandbox {
 const spawn = (s: Sandbox, name: string, account?: string) => spawnCommis({ chef: 'app', name, brief: 'task', cwd: s.repo, ...(account ? { account } : {}) }, s.env, noStart);
 const next = (s: Sandbox, now?: number) => pickAccount(loadConfig(s.env), marks(s.env, now))?.name;
 
-test('a usage limit sends new work to the next account, until the first recovers', async () => {
+test('a commis that hits a usage limit moves to the next account by itself', async () => {
   const s = setup('usage-limit');
   try {
-    const first = spawn(s, 'one');
-    assert.equal(first.account, 'work');
-    await supervise(first.room, s.env);
-    assert.equal(readRoom(first.room, s.env)!.failure?.kind, 'usage');
-    assert.equal(s.calls().at(-1)!.configDir, accountPath(s, 'work'));
+    const r = spawn(s, 'one');
+    assert.equal(r.account, 'work');
+    await supervise(r.room, s.env);
+    const [first, second] = s.calls().slice(-2);
+    assert.equal(first!.configDir, accountPath(s, 'work'));
+    assert.equal(second!.configDir, accountPath(s, 'backup'));
+    assert.ok(!second!.args.includes('--resume'), 'a session cannot be resumed on another account');
+    assert.match(second!.prompt!, /earlier session already worked/);
+    const after = readRoom(r.room, s.env);
+    assert.equal(after!.account, 'backup');
+    assert.equal(after!.failure, undefined);
     assert.equal(marks(s.env).work?.kind, 'usage');
     assert.equal(next(s), 'backup');
-    assert.equal(spawn(s, 'two').account, 'backup');
     // The fixture says the limit resets in an hour.
     assert.equal(next(s, Date.now() + 3_700_000), 'work');
   } finally {
@@ -52,26 +57,7 @@ test('a usage limit sends new work to the next account, until the first recovers
   }
 });
 
-test('a room stays on its account until the user moves it, with a new session', async () => {
-  const s = setup('usage-limit');
-  try {
-    const r = spawn(s, 'one');
-    await supervise(r.room, s.env);
-    assert.throws(() => relink(r.room, {}, s.env, noStart), /on account work, which is out of usage.*--account backup/);
-    assert.throws(() => answer(r.room, 'go on', s.env, noStart), /--account backup/);
-    assert.equal(readRoom(r.room, s.env)!.account, 'work');
-    assert.equal(relink(r.room, { account: 'backup' }, s.env, noStart), 'app-one restarted on account backup');
-    await supervise(r.room, s.env);
-    const call = s.calls().at(-1)!;
-    assert.equal(call.configDir, accountPath(s, 'backup'));
-    assert.ok(!call.args.includes('--resume'), 'a session cannot be resumed on another account');
-    assert.match(call.prompt!, /earlier session already worked/);
-  } finally {
-    s.done();
-  }
-});
-
-test('no credits marks the account for retryMinutes; throttling and a bad login do not', async () => {
+test('no credits marks the account for retryMinutes and moves too; throttling and a bad login do not', async () => {
   const s = setup('billing');
   try {
     const r = spawn(s, 'a');
@@ -79,26 +65,51 @@ test('no credits marks the account for retryMinutes; throttling and a bad login 
     const mark = marks(s.env).work!;
     assert.equal(mark.kind, 'credits');
     assert.ok(Math.abs(mark.until - Date.now() - 3_600_000) < 60_000);
+    assert.equal(s.calls().at(-1)!.configDir, accountPath(s, 'backup'));
     for (const mode of ['throttled', 'auth', 'overloaded']) {
       behave(s, 'backup', mode);
       const room = spawn(s, mode);
       assert.equal(room.account, 'backup');
+      const before = s.calls().length;
       await supervise(room.room, s.env);
+      assert.equal(s.calls().length, before + 1, mode);
+      assert.equal(readRoom(room.room, s.env)!.account, 'backup');
       assert.equal(marks(s.env).backup, undefined, mode);
-      assert.equal(next(s), 'backup');
     }
   } finally {
     s.done();
   }
 });
 
-test('with every account out, spawn fails before creating anything', async () => {
+test('with every account out, the commis tries each once, fails, and spawn creates nothing', async () => {
   const s = setup('usage-limit', 'billing');
   try {
-    for (const name of ['a', 'b']) await supervise(spawn(s, name).room, s.env);
+    const r = spawn(s, 'a');
+    const before = s.calls().length;
+    await supervise(r.room, s.env);
+    assert.equal(s.calls().length, before + 2);
+    assert.equal(readRoom(r.room, s.env)!.failure?.kind, 'credits');
     assert.throws(() => spawn(s, 'c'), /no account to use: work is out of usage.*backup is out of credits/);
     assert.equal(readRoom('app-c', s.env), undefined);
     assert.ok(!existsSync(join(s.home, 'state', 'worktrees', 'app-c')));
+  } finally {
+    s.done();
+  }
+});
+
+test('with failover off, a room stays on its account until the user moves it', async () => {
+  const s = setup('usage-limit');
+  try {
+    const config = JSON.parse(readFileSync(join(s.home, 'config.json'), 'utf8'));
+    s.config({ ...config, failover: { enabled: false } });
+    const r = spawn(s, 'one');
+    await supervise(r.room, s.env);
+    assert.throws(() => relink(r.room, {}, s.env, noStart), /on account work, which is out of usage.*--account backup/);
+    assert.throws(() => answer(r.room, 'go on', s.env, noStart), /--account backup/);
+    assert.equal(readRoom(r.room, s.env)!.account, 'work');
+    assert.equal(relink(r.room, { account: 'backup' }, s.env, noStart), 'app-one restarted on account backup');
+    await supervise(r.room, s.env);
+    assert.equal(s.calls().at(-1)!.configDir, accountPath(s, 'backup'));
   } finally {
     s.done();
   }

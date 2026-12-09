@@ -1,9 +1,9 @@
 // One detached process per commis. It runs one Claude turn, records how it ended, and after a report waits
 // for the cooling time and archives the commis, unless that would lose work.
 import { spawn } from 'node:child_process';
-import { accountEnv, clearMark, describeMark, markExhausted } from './accounts.js';
+import { accountEnv, clearMark, describeMark, markExhausted, marks, priority } from './accounts.js';
 import { loadConfig } from './config.js';
-import { archive, BEAT_MS, MAX_TEXT, selfCommand } from './crew.js';
+import { archive, BEAT_MS, MAX_TEXT, movedPrompt, selfCommand } from './crew.js';
 import { ghPrCheck, pendingWork, type PrCheck } from './git.js';
 import { childEnv, claudeCommand } from './proc.js';
 import { isOpen, readRoom, updateRoom, type Room } from './rooms.js';
@@ -29,7 +29,9 @@ export async function supervise(room: string, env: NodeJS.ProcessEnv = process.e
     if (mine(room, env)) updateRoom(room, () => ({ supervisor: { pid: process.pid, beatAt: Date.now() } }), env);
   }, BEAT_MS);
   try {
-    if (readRoom(room, env)?.phase === 'starting') await turn(room, env);
+    // More than one turn only when the commis moves to another account; `tried` keeps it from going round.
+    const tried = new Set<string>();
+    while (mine(room, env)?.phase === 'starting') await turn(room, env, tried);
     await cool(room, env, o);
   } finally {
     clearInterval(beat);
@@ -38,7 +40,7 @@ export async function supervise(room: string, env: NodeJS.ProcessEnv = process.e
   }
 }
 
-async function turn(room: string, env: NodeJS.ProcessEnv): Promise<void> {
+async function turn(room: string, env: NodeJS.ProcessEnv, tried: Set<string>): Promise<void> {
   const rec = updateRoom(room, () => ({ phase: 'working', activity: undefined }), env);
   let outcome: Outcome;
   try {
@@ -54,6 +56,19 @@ async function turn(room: string, env: NodeJS.ProcessEnv): Promise<void> {
     else if (outcome.kind === 'usage' || outcome.kind === 'credits') {
       const mark = markExhausted(now.account, { kind: outcome.kind, text: outcome.text, ...(outcome.resetsAt !== undefined ? { resetsAt: outcome.resetsAt } : {}) }, env);
       log(`account ${now.account} is ${describeMark(mark)}`);
+      tried.add(now.account);
+      const { failover } = loadConfig(env, log);
+      const out = marks(env);
+      const next = failover.enabled ? priority(loadConfig(env, log)).find((a) => !tried.has(a.name) && !out[a.name]) : undefined;
+      if (next) {
+        log(`moving ${room} from account ${now.account} to ${next.name}`);
+        updateRoom(
+          room,
+          () => ({ account: next.name, sessionId: undefined, prompt: movedPrompt(now), phase: 'starting', claudePid: undefined, activity: undefined, question: undefined, report: undefined, failure: undefined }),
+          env,
+        );
+        return;
+      }
     }
   }
   if (!outcome.ok) {
