@@ -46,12 +46,29 @@ maitre-cli crew --watch
 
 The chef's name is the folder name unless you pass `--room`. Only `maitre-cli claude` creates a chef.
 
+## Several repositories
+
+Keep your clones in one folder? Open the chef there:
+
+```sh
+cd ~/code
+maitre-cli claude
+```
+
+The chef is told which repositories the folder holds (its subfolders and theirs, extra worktrees of a clone left out). Ask for the work by name, such as "fix the login in api and update the button in web", and it starts a commis in each. By hand, `--repo` takes a folder name or a path:
+
+```sh
+maitre-cli crew spawn login --chef code --repo api --brief "Fix the login redirect"
+```
+
+When a chef has commis in more than one repository, the tree shows which one each is in.
+
 ## The crew
 
 | Command | What it does |
 |---|---|
 | `crew` | The tree. `crew --watch` keeps it open: arrows move and fold, `a` archives, `r` relinks, `q` quits |
-| `crew spawn <name> --brief "…"` | New commis. Also `--brief-file`, `--model`, `--account`, `--chef` |
+| `crew spawn <name> --brief "…"` | New commis. Also `--brief-file`, `--repo`, `--model`, `--account`, `--chef` |
 | `crew show <room>` | Report, question or error in full, also after the room was archived |
 | `crew answer <room> "…"` | Answers a question, or gives a finished commis a follow-up |
 | `crew relink <room>` | Restarts a commis that stopped. `--account <name>` moves it to another account |
@@ -88,7 +105,9 @@ maitre-cli account login backup
 maitre-cli account status
 ```
 
-A new directory starts empty: your settings, `CLAUDE.md`, plugins and MCP servers are not copied into it.
+A new directory starts empty: your settings, `CLAUDE.md` and plugins are not copied into it.
+
+MCP servers are the exception. When Claude starts on another account, `maitre-cli` passes it the user-scope servers of your main one (the `--current` account, or the first in the list) with `--mcp-config`. Nothing is written into Claude Code's own files. Any token in those definitions goes to the other account's sessions too, so keep that in mind if one account is personal and the other is for work. Servers that authenticate with a token in their configuration work right away. Servers you sign in to through the browser need one sign-in per account, with `/mcp`. Connectors added on claude.ai belong to that claude.ai account, and servers added for a single project are not passed on. A commis can only call an MCP tool that `crew.allowedTools` lets it use.
 
 New work goes to the active account (`account use <name>`), then down the list. When a commis hits a usage limit or an empty credit balance, that account is set aside until the reset time Claude reports, or for `failover.retryMinutes` when there is none. Then it is first in line again. The commis that hit it moves to the next free account by itself and carries on in the same worktree. `account reset <name>` clears it by hand. If every account is out, `crew spawn` fails and says why.
 

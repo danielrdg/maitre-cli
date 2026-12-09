@@ -21,6 +21,8 @@ export interface Room {
   model?: string;
   // Chef: the pid of the `maitre-cli claude` process holding the session.
   chefPid?: number;
+  // Chef: the folder it was opened in.
+  cwd?: string;
   // Commis only, from here down.
   repo?: string;
   worktree?: string;

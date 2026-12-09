@@ -4,7 +4,9 @@ import { basename } from 'node:path';
 import { accountEnv, describeMark, getAccount, marks, pickAccount } from './accounts.js';
 import { selfCommand } from './crew.js';
 import { loadConfig } from './config.js';
+import { inheritedMcp } from './mcp.js';
 import { alive, childEnv, claudeCommand } from './proc.js';
+import { findRepos, inRepo } from './repos.js';
 import { assertName, createRoom, isOpen, openChildren, readRoom, updateRoom, validName, type Room } from './rooms.js';
 
 // A free room name from the folder: "app", then "app-2" while "app" is open in another terminal.
@@ -18,7 +20,7 @@ export function chefName(cwd: string, env: NodeJS.ProcessEnv): string {
   }
 }
 
-export function openChef(name: string, env: NodeJS.ProcessEnv, account?: string): Room {
+export function openChef(name: string, env: NodeJS.ProcessEnv, account?: string, cwd: string = process.cwd()): Room {
   assertName(name);
   const old = readRoom(name, env);
   const reopened = isOpen(old) ? old : undefined;
@@ -30,6 +32,7 @@ export function openChef(name: string, env: NodeJS.ProcessEnv, account?: string)
     room: name,
     createdAt: reopened?.createdAt ?? Date.now(),
     chefPid: process.pid,
+    cwd,
     ...(use !== undefined ? { account: use } : {}),
   };
   createRoom(room, env, (r) => {
@@ -40,7 +43,7 @@ export function openChef(name: string, env: NodeJS.ProcessEnv, account?: string)
   return room;
 }
 
-const guide = (self: string, room: string) =>
+const guide = (self: string, room: string, repos: string[]) =>
   [
     `This session is the chef room "${room}" of maitre-cli. When the user asks you to delegate, you can start headless Claude sessions (commis), each in its own git worktree:`,
     `  ${self} crew spawn <short-name> --brief "<complete task>" [--model <model>]`,
@@ -48,16 +51,22 @@ const guide = (self: string, room: string) =>
     `  ${self} crew show <room> (a report or a question in full)`,
     `  ${self} crew answer <room> "<reply>"`,
     'A commis sees only its brief and the committed state of the repository. Bring their questions to the user.',
+    ...(repos.length > 0
+      ? [
+          `This folder holds several git repositories: ${repos.join(', ')}.`,
+          'Each commis works in one of them: add --repo <name> to crew spawn. Choose the one the task is about, and ask the user when you cannot tell. A task that spans repositories gets one commis in each.',
+        ]
+      : []),
   ].join('\n');
 
-export function chefArgs(room: string, args: string[], env: NodeJS.ProcessEnv): string[] {
+export function chefArgs(room: string, args: string[], env: NodeJS.ProcessEnv, cwd: string = process.cwd()): string[] {
   const self = selfCommand(env);
   const out = [...args];
   const has = (flag: string) => args.some((a) => a === flag || a.startsWith(`${flag}=`));
   // Passed on the command line so the user's own settings files stay untouched.
   const extra: string[] = [];
   if (loadConfig(env).statusLine && !has('--settings')) extra.push('--settings', JSON.stringify({ statusLine: { type: 'command', command: `${self} statusline` } }));
-  if (!has('--append-system-prompt')) extra.push('--append-system-prompt', guide(self, room));
+  if (!has('--append-system-prompt')) extra.push('--append-system-prompt', guide(self, room, inRepo(cwd) ? [] : findRepos(cwd)));
   return [...extra, ...out];
 }
 
@@ -72,7 +81,7 @@ export async function runChef(room: Room, args: string[], env: NodeJS.ProcessEnv
   process.on('SIGINT', ignore);
   try {
     return await new Promise<number>((done, fail) => {
-      const child = spawn(cmd!, [...pre, ...chefArgs(room.room, args, env)], { env: { ...account.env, MAITRE_CLI_ROOM: room.room }, stdio: 'inherit' });
+      const child = spawn(cmd!, [...pre, ...inheritedMcp(room.account, env), ...chefArgs(room.room, args, env, room.cwd)], { env: { ...account.env, MAITRE_CLI_ROOM: room.room }, stdio: 'inherit' });
       child.on('error', fail);
       child.on('close', (code) => done(code ?? 1));
     });
