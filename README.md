@@ -63,6 +63,18 @@ maitre-cli crew spawn login --chef code --repo api --brief "Fix the login redire
 
 When a chef has commis in more than one repository, the tree shows which one each is in.
 
+## Voice
+
+`maitre-cli claude` is Claude Code, so its [voice dictation](https://code.claude.com/docs/en/voice-dictation) works: type `/voice`, then hold Space and talk. Set your language in `/config`. It needs a claude.ai login and a local microphone.
+
+Dictation often gets names wrong, especially English ones said in another language. The text in the prompt stays as it was heard, but the chef is told to read an odd word as the term it sounds like. When you correct it ("I said maitre-cli"), it saves the word, and later sessions start knowing it. The list is shared by all your accounts:
+
+```sh
+maitre-cli vocab                              # what it has learned
+maitre-cli vocab add "my tricly" "maitre-cli"
+maitre-cli vocab remove "my tricly"
+```
+
 ## The crew
 
 | Command | What it does |

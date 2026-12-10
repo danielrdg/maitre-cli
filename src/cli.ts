@@ -8,6 +8,7 @@ import { readRoom } from './rooms.js';
 import { supervise } from './supervisor.js';
 import { clean, lookOf, painter } from './theme.js';
 import { renderCrew, renderDoctor, statusLine } from './view.js';
+import { addWord, removeWord, vocabulary } from './vocab.js';
 import { watch } from './watch.js';
 
 export const USAGE = `maitre-cli: Claude Code agents as a crew
@@ -29,6 +30,8 @@ export const USAGE = `maitre-cli: Claude Code agents as a crew
   maitre-cli account use <name>                          prefer it for new work
   maitre-cli account reset <name>                        forget that it ran out
   maitre-cli account remove <name>                       (its directory is kept)
+  maitre-cli vocab                                       words voice dictation gets wrong
+  maitre-cli vocab add "<heard>" "<meant>" | remove "<heard>"
   maitre-cli statusline                                  one line for Claude Code's status line
 
 Run by a commis: maitre-cli crew report "<text>", maitre-cli crew ask "<question>"`;
@@ -136,6 +139,21 @@ async function claude(argv: string[], env: NodeJS.ProcessEnv): Promise<number> {
   return runChef(room, rest, env);
 }
 
+function vocab(argv: string[], env: NodeJS.ProcessEnv): number {
+  const [sub, heard, meant, ...extra] = argv;
+  if (sub === undefined || sub === 'list') {
+    const words = vocabulary(env);
+    print(...(words.length > 0 ? words.map(([from, to]) => `${clean(from).padEnd(28)} ${clean(to)}`) : ['no words saved yet']));
+  } else if (sub === 'add' && heard && meant && extra.length === 0) {
+    addWord(heard, meant, env);
+    print(`saved: "${clean(heard)}" means "${clean(meant)}"`);
+  } else if (sub === 'remove' && heard && meant === undefined) {
+    removeWord(heard, env);
+    print(`removed "${clean(heard)}"`);
+  } else throw new Usage('vocab [list] | add "<heard>" "<meant>" | remove "<heard>"');
+  return 0;
+}
+
 export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env): Promise<number> {
   const [cmd, ...rest] = argv;
   switch (cmd) {
@@ -145,6 +163,8 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
       return claude(rest, env);
     case 'account':
       return accountCommand(rest, env);
+    case 'vocab':
+      return vocab(rest, env);
     case 'statusline': {
       if (!env.MAITRE_CLI_ROOM) return 0;
       try {

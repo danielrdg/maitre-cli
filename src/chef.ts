@@ -8,6 +8,7 @@ import { inheritedMcp } from './mcp.js';
 import { alive, childEnv, claudeCommand } from './proc.js';
 import { findRepos, inRepo } from './repos.js';
 import { assertName, createRoom, isOpen, openChildren, readRoom, updateRoom, validName, type Room } from './rooms.js';
+import { learned, vocabulary } from './vocab.js';
 
 // A free room name from the folder: "app", then "app-2" while "app" is open in another terminal.
 export function chefName(cwd: string, env: NodeJS.ProcessEnv): string {
@@ -43,7 +44,7 @@ export function openChef(name: string, env: NodeJS.ProcessEnv, account?: string,
   return room;
 }
 
-const guide = (self: string, room: string, repos: string[]) =>
+const guide = (self: string, room: string, repos: string[], words: [string, string][]) =>
   [
     `This session is the chef room "${room}" of maitre-cli. When the user asks you to delegate, you can start headless Claude sessions (commis), each in its own git worktree:`,
     `  ${self} crew spawn <short-name> --brief "<complete task>" [--model <model>]`,
@@ -57,6 +58,9 @@ const guide = (self: string, room: string, repos: string[]) =>
           'Each commis works in one of them: add --repo <name> to crew spawn. Choose the one the task is about, and ask the user when you cannot tell. A task that spans repositories gets one commis in each.',
         ]
       : []),
+    'The user may dictate by voice, often mixing their language with English technical terms, so some words arrive misspelled or replaced by ones that sound alike. Read an odd word as the term it sounds like (maitre-cli, GitHub, a repository, branch or file here) and use the correct spelling in briefs. Ask when you cannot tell.',
+    `When the user corrects such a word or confirms your guess, save it: ${self} vocab add "<as it arrived>" "<what was meant>". Never save a guess.`,
+    ...(words.length > 0 ? [`Learned so far: ${learned(words).join('; ')}.`] : []),
   ].join('\n');
 
 export function chefArgs(room: string, args: string[], env: NodeJS.ProcessEnv, cwd: string = process.cwd()): string[] {
@@ -65,8 +69,11 @@ export function chefArgs(room: string, args: string[], env: NodeJS.ProcessEnv, c
   const has = (flag: string) => args.some((a) => a === flag || a.startsWith(`${flag}=`));
   // Passed on the command line so the user's own settings files stay untouched.
   const extra: string[] = [];
-  if (loadConfig(env).statusLine && !has('--settings')) extra.push('--settings', JSON.stringify({ statusLine: { type: 'command', command: `${self} statusline` } }));
-  if (!has('--append-system-prompt')) extra.push('--append-system-prompt', guide(self, room, inRepo(cwd) ? [] : findRepos(cwd)));
+  if (!has('--settings')) {
+    const statusLine = loadConfig(env).statusLine ? { statusLine: { type: 'command', command: `${self} statusline` } } : {};
+    extra.push('--settings', JSON.stringify({ ...statusLine, permissions: { allow: [`Bash(${self} vocab add:*)`] } }));
+  }
+  if (!has('--append-system-prompt')) extra.push('--append-system-prompt', guide(self, room, inRepo(cwd) ? [] : findRepos(cwd), vocabulary(env)));
   return [...extra, ...out];
 }
 
