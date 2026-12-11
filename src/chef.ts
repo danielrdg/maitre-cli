@@ -52,6 +52,7 @@ const guide = (self: string, room: string, repos: string[], words: [string, stri
     `  ${self} crew show <room> (a report or a question in full)`,
     `  ${self} crew answer <room> "<reply>"`,
     'A commis sees only its brief and the committed state of the repository. Bring their questions to the user.',
+    `Each commis is a brigade: a planner, a cook and a reviewer in turns, on different models, until the reviewer approves. Add --solo for a trivial task, to use a single session. ${self} crew talk <room> --no-follow shows what they said to each other.`,
     ...(repos.length > 0
       ? [
           `This folder holds several git repositories: ${repos.join(', ')}.`,

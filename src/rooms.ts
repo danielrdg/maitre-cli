@@ -2,6 +2,7 @@
 // no session has to remember who its chef is.
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Brigade } from './brigade.js';
 import { validName } from './names.js';
 import { dirs } from './paths.js';
 import { readJson, withLock, writeJson } from './store.js';
@@ -41,6 +42,8 @@ export interface Room {
   report?: { at: number; text: string };
   failure?: { kind: FailureKind; text: string; resetsAt?: number };
   napReason?: string;
+  // Set when the commis is a brigade rather than a single session.
+  brigade?: Brigade;
 }
 
 export function assertName(name: string): string {
