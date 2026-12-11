@@ -2,6 +2,7 @@
 // for the cooling time and archives the commis, unless that would lose work.
 import { spawn } from 'node:child_process';
 import { accountEnv, clearMark, describeMark, markExhausted, marks, priority } from './accounts.js';
+import { advance, READ_ONLY, roleOf, rolePrompt, say } from './brigade.js';
 import { loadConfig } from './config.js';
 import { archive, BEAT_MS, MAX_TEXT, movedPrompt, selfCommand } from './crew.js';
 import { ghPrCheck, pendingWork, type PrCheck } from './git.js';
@@ -65,7 +66,18 @@ async function turn(room: string, env: NodeJS.ProcessEnv, tried: Set<string>): P
         log(`moving ${room} from account ${now.account} to ${next.name}`);
         updateRoom(
           room,
-          () => ({ account: next.name, sessionId: undefined, prompt: movedPrompt(now), phase: 'starting', claudePid: undefined, activity: undefined, question: undefined, report: undefined, failure: undefined }),
+          () => ({
+            account: next.name,
+            sessionId: undefined,
+            ...(now.brigade ? { brigade: { ...now.brigade, sessions: {} } } : {}),
+            prompt: movedPrompt(now),
+            phase: 'starting',
+            claudePid: undefined,
+            activity: undefined,
+            question: undefined,
+            report: undefined,
+            failure: undefined,
+          }),
           env,
         );
         return;
@@ -77,6 +89,13 @@ async function turn(room: string, env: NodeJS.ProcessEnv, tried: Set<string>): P
     updateRoom(room, () => ({ phase: 'failed', failure, claudePid: undefined, activity: undefined }), env);
   } else if (now.question !== undefined) {
     updateRoom(room, () => ({ phase: 'asking', claudePid: undefined, activity: undefined }), env);
+  } else if (now.brigade) {
+    const { crew } = loadConfig(env, log);
+    const step = advance(now, outcome.text, crew.brigade);
+    say(room, { role: roleOf(now.brigade.stage), kind: 'pass', text: step.note }, env);
+    log(step.note);
+    if (step.done === undefined) updateRoom(room, () => ({ ...step.patch, phase: 'starting', claudePid: undefined, activity: undefined }), env);
+    else updateRoom(room, () => ({ phase: 'reported', report: { at: Date.now(), text: step.done!.slice(0, MAX_TEXT) }, claudePid: undefined, activity: undefined }), env);
   } else {
     // The report does not depend on Claude remembering to send one: its last message stands in.
     const text = now.report?.text ?? outcome.text.slice(0, MAX_TEXT);
@@ -91,6 +110,12 @@ function runClaude(rec: Room, env: NodeJS.ProcessEnv): Promise<Outcome> {
   const account = accountEnv(rec.account, childEnv(env));
   if (account.dropped.length > 0) log(`ignoring ${account.dropped.join(', ')} so that account ${rec.account} uses its own login`);
   const [cmd, ...pre] = claudeCommand(env);
+  const role = rec.brigade ? roleOf(rec.brigade.stage) : undefined;
+  const station = role ? crew.brigade.roles[role] : undefined;
+  // --model on the spawn names who does the work; the planner and the pass keep theirs.
+  const model = role === undefined || role === 'cuisinier' ? (rec.model ?? station?.model) : station!.model;
+  const plongeur = { description: 'Finds and reads files in the repository. Use it for searches and for reading across many files.', prompt: role === 'cuisinier' ? rolePrompt('plongeur', env) : '', model: crew.brigade.roles.plongeur.model, tools: ['Read', 'Grep', 'Glob'] };
+  const speaker = role ?? 'commis';
   const args = [
     ...pre,
     '-p',
@@ -99,13 +124,17 @@ function runClaude(rec: Room, env: NodeJS.ProcessEnv): Promise<Outcome> {
     '--verbose',
     '--permission-mode', crew.permissionMode,
     '--permission-prompts', 'none',
-    ...(rec.model ? ['--model', rec.model] : []),
+    ...(model ? ['--model', model] : []),
+    ...(station?.effort ? ['--effort', station.effort] : []),
+    ...(role ? ['--append-system-prompt', rolePrompt(role, env)] : []),
+    ...(role === 'cuisinier' ? ['--agents', JSON.stringify({ plongeur })] : []),
+    ...(role && READ_ONLY.includes(role) ? ['--disallowedTools', 'Edit', 'Write', 'NotebookEdit'] : []),
     ...(rec.sessionId ? ['--resume', rec.sessionId] : []),
     '--allowedTools', `Bash(${self} crew ask:*)`, `Bash(${self} crew report:*)`, ...crew.allowedTools,
   ];
   const reader = turnReader();
   return new Promise((done, fail) => {
-    const child = spawn(cmd!, args, { cwd: rec.worktree, env: { ...account.env, MAITRE_CLI_ROOM: rec.room }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const child = spawn(cmd!, args, { cwd: rec.worktree, env: { ...account.env, MAITRE_CLI_ROOM: rec.room, ...(role ? { MAITRE_CLI_ROLE: role } : {}) }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     child.on('error', fail);
     if (child.pid !== undefined) updateRoom(rec.room, () => ({ claudePid: child.pid }), env);
     let rest = '';
@@ -113,7 +142,13 @@ function runClaude(rec: Room, env: NodeJS.ProcessEnv): Promise<Outcome> {
     let activity: string | undefined;
     const line = (l: string) => {
       const seen = reader.feed(l);
-      if (seen.sessionId) updateRoom(rec.room, () => ({ sessionId: seen.sessionId }), env);
+      if (seen.sessionId) {
+        const id = seen.sessionId;
+        updateRoom(rec.room, (r) => ({ sessionId: id, ...(r.brigade && role ? { brigade: { ...r.brigade, sessions: { ...r.brigade.sessions, [role]: id } } } : {}) }), env);
+      }
+      const who = seen.sub ? 'plongeur' : speaker;
+      if (seen.said) say(rec.room, { role: who, kind: 'say', text: seen.said, ...(model && !seen.sub ? { model } : {}) }, env);
+      if (seen.tool) say(rec.room, { role: who, kind: 'tool', text: seen.tool }, env);
       if (seen.activity && seen.activity !== activity) {
         activity = seen.activity;
         updateRoom(rec.room, () => ({ activity }), env);

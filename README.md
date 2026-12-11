@@ -75,12 +75,45 @@ maitre-cli vocab add "my tricly" "maitre-cli"
 maitre-cli vocab remove "my tricly"
 ```
 
+## The brigade
+
+A commis is not one session. Its task passes through stations, each a separate Claude session with its own model and its own instructions:
+
+| Station | Default model | What it does |
+|---|---|---|
+| sous-chef | `opus`, effort high | Reads the code and writes the plan. Cannot edit files |
+| passe (plan) | `fable`, effort high | Challenges the plan before any code exists, and writes down the cases it will test the result with |
+| cuisinier | `sonnet` | Does the work and commits. Sends searches to the plongeur, a `haiku` subagent |
+| passe (work) | same session as above | Runs its cases, the plan's checks and the tests, then approves or sends the work back |
+
+The cuisinier fixes what the pass sent back and the pass looks again, up to `rounds` reviews (3). The report then says whether the work was approved, and what is still open if it was not. A plan the pass objects to is revised once.
+
+Three rules are enforced by `maitre-cli`, not left to the prompts:
+
+- The pass's test cases are held back. They are written before the code and never shown to the sous-chef or the cuisinier, so the work cannot be shaped to pass them. The cuisinier only learns of a case that failed.
+- Only a last line of `VERDICT: APPROVED` approves. A review with no verdict counts as sent back.
+- The sous-chef and the pass run without `Edit` and `Write`.
+
+Watch them talk while they work:
+
+```sh
+maitre-cli crew talk shop-discount     # one commis, live until it finishes
+maitre-cli crew talk                   # every open commis
+```
+
+`crew --watch` also shows the last thing said in the selected room. A question from any station stops the brigade until you `crew answer`. A follow-up to a finished brigade goes to the cuisinier and through the pass again.
+
+Each role is a markdown file in [`roles/`](roles). A file with the same name in the `roles` folder of the config directory replaces it. Models, effort and rounds are in `crew.brigade` (see Configuration). `crew spawn --solo` uses a single session, and `"enabled": false` makes that the default.
+
+A brigade costs several sessions per task, two of them on the most expensive models.
+
 ## The crew
 
 | Command | What it does |
 |---|---|
 | `crew` | The tree. `crew --watch` keeps it open: arrows move and fold, `a` archives, `r` relinks, `q` quits |
-| `crew spawn <name> --brief "…"` | New commis. Also `--brief-file`, `--repo`, `--model`, `--account`, `--chef` |
+| `crew spawn <name> --brief "…"` | New commis. Also `--brief-file`, `--repo`, `--model` (the cuisinier's), `--account`, `--chef`, `--solo` |
+| `crew talk [<room>]` | What the stations said and did, live. `--no-follow` prints and exits |
 | `crew show <room>` | Report, question or error in full, also after the room was archived |
 | `crew answer <room> "…"` | Answers a question, or gives a finished commis a follow-up |
 | `crew relink <room>` | Restarts a commis that stopped. `--account <name>` moves it to another account |
@@ -156,7 +189,17 @@ Set `"statusLine": false` to keep your own. maitre-cli never edits your Claude s
     "coolMinutes": 10,
     "permissionMode": "acceptEdits",
     "allowedTools": ["Bash(git add:*)", "Bash(git commit:*)", "Bash(npm test:*)"],
-    "model": "sonnet"
+    "brigade": {
+      "enabled": true,
+      "rounds": 3,
+      "planReview": true,
+      "roles": {
+        "sous-chef": { "model": "opus", "effort": "high" },
+        "cuisinier": { "model": "sonnet" },
+        "passe": { "model": "fable", "effort": "high" },
+        "plongeur": { "model": "haiku" }
+      }
+    }
   },
   "statusLine": true
 }
@@ -179,9 +222,16 @@ Checked with the real Claude Code 2.1.341 on Linux, talking to a local fake API:
 - a commis from start to archive, including `crew ask` through its Bash tool and `crew answer`;
 - opening a chef with the extra command-line settings.
 
+Checked with the real Claude Code 2.1.341 and a real claude.ai login on Linux, once:
+
+- a brigade from start to report on a small task (add a discount option to a function, with tests): `opus` planned, `fable` approved the plan and wrote its held-back cases, `sonnet` did the work, and `fable` ran those cases and the tests before approving. It took three minutes. `crew talk` showed it as it happened.
+
 Not verified:
 
-- anything against Anthropic's API with a real account, including a real usage limit and two real logins side by side;
+- that a brigade gives better results than a single session. There is no benchmark here, only the one run above;
+- a real run where the pass sends work back, and one where a station asks a question. Both are covered only by the stand-in;
+- the plongeur subagent being called by the real cuisinier;
+- anything else against Anthropic's API with a real account, including a real usage limit and two real logins side by side;
 - `account login`, and the status line inside an interactive session;
 - the open pull request check against a real pull request;
 - on macOS, whether Claude Code keeps a separate Keychain login for each `CLAUDE_CONFIG_DIR`. Check with `maitre-cli account status` after signing in to both;

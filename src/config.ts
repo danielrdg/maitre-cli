@@ -1,5 +1,6 @@
 // config.json. A bad value falls back to the default with a warning; a file that is not JSON is never rewritten.
 import { join } from 'node:path';
+import { ROLES } from './brigade.js';
 import { dirs } from './paths.js';
 import { validName } from './names.js';
 import { readJson } from './store.js';
@@ -17,15 +18,33 @@ export interface Config {
   accounts: Account[];
   active?: string;
   failover: { enabled: boolean; retryMinutes: number };
-  crew: { coolMinutes: number; permissionMode: string; allowedTools: string[]; model?: string };
+  crew: {
+    coolMinutes: number;
+    permissionMode: string;
+    allowedTools: string[];
+    model?: string;
+    // rounds: how many reviews before the work is reported as not approved.
+    brigade: { enabled: boolean; rounds: number; planReview: boolean; roles: Record<(typeof ROLES)[number], { model: string; effort?: string }> };
+  };
   statusLine: boolean;
 }
 
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const PERMISSION_MODES = ['acceptEdits', 'auto', 'bypassPermissions', 'manual', 'dontAsk', 'plan'];
 export const DEFAULTS: Config = {
   accounts: [],
   failover: { enabled: true, retryMinutes: 60 },
-  crew: { coolMinutes: 10, permissionMode: 'acceptEdits', allowedTools: ['Bash(git add:*)', 'Bash(git commit:*)'] },
+  crew: {
+    coolMinutes: 10,
+    permissionMode: 'acceptEdits',
+    allowedTools: ['Bash(git add:*)', 'Bash(git commit:*)'],
+    brigade: {
+      enabled: true,
+      rounds: 3,
+      planReview: true,
+      roles: { 'sous-chef': { model: 'opus', effort: 'high' }, cuisinier: { model: 'sonnet' }, passe: { model: 'fable', effort: 'high' }, plongeur: { model: 'haiku' } },
+    },
+  },
   statusLine: true,
 };
 
@@ -43,11 +62,26 @@ export function parseConfig(raw: unknown): { config: Config; warnings: string[] 
     if (ok(v)) set(v as T);
     else warnings.push(`config.json: ignoring invalid ${name}`);
   };
+  const model = (v: unknown) => typeof v === 'string' && v !== '' && !v.startsWith('-');
   take<Record<string, unknown>>(raw.crew, isObject, 'crew', (crew) => {
     take<number>(crew.coolMinutes, (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0, 'crew.coolMinutes', (v) => (config.crew.coolMinutes = v));
     take<string>(crew.permissionMode, (v) => PERMISSION_MODES.includes(v as string), 'crew.permissionMode', (v) => (config.crew.permissionMode = v));
     take<string[]>(crew.allowedTools, (v) => Array.isArray(v) && v.every((t) => typeof t === 'string' && !t.startsWith('-')), 'crew.allowedTools', (v) => (config.crew.allowedTools = v));
-    take<string>(crew.model, (v) => typeof v === 'string' && v !== '' && !v.startsWith('-'), 'crew.model', (v) => (config.crew.model = v));
+    take<string>(crew.model, model, 'crew.model', (v) => (config.crew.model = v));
+    take<Record<string, unknown>>(crew.brigade, isObject, 'crew.brigade', (b) => {
+      const to = config.crew.brigade;
+      take<boolean>(b.enabled, (v) => typeof v === 'boolean', 'crew.brigade.enabled', (v) => (to.enabled = v));
+      take<boolean>(b.planReview, (v) => typeof v === 'boolean', 'crew.brigade.planReview', (v) => (to.planReview = v));
+      take<number>(b.rounds, (v) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 10, 'crew.brigade.rounds', (v) => (to.rounds = v));
+      take<Record<string, unknown>>(b.roles, isObject, 'crew.brigade.roles', (roles) => {
+        for (const role of ROLES) {
+          take<Record<string, unknown>>(roles[role], isObject, `crew.brigade.roles.${role}`, (r) => {
+            take<string>(r.model, model, `crew.brigade.roles.${role}.model`, (v) => (to.roles[role] = { ...to.roles[role], model: v }));
+            take<string>(r.effort, (v) => EFFORTS.includes(v as string), `crew.brigade.roles.${role}.effort`, (v) => (to.roles[role] = { ...to.roles[role], effort: v }));
+          });
+        }
+      });
+    });
   });
   take<unknown[]>(raw.accounts, Array.isArray, 'accounts', (list) => {
     for (const a of list) {

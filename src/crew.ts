@@ -5,6 +5,7 @@ import { closeSync, mkdirSync, openSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describeMark, getAccount, marks, pickAccount, priority } from './accounts.js';
+import { roleOf } from './brigade.js';
 import { loadConfig } from './config.js';
 import { ghPrCheck, git, mustGit, pendingWork, type PrCheck } from './git.js';
 import { pickRepo } from './repos.js';
@@ -60,7 +61,10 @@ export function classify(rec: Room, o: { now: number; coolMs: number; parentOpen
     return { state: 'reported', detail: 'reported', archiveAt };
   }
   if (rec.phase === 'napping') return { state: 'napping', detail: `napping: ${rec.napReason}` };
-  if (rec.phase === 'working') return { state: 'working', detail: rec.activity ? `working (${clean(rec.activity)})` : 'working' };
+  if (rec.phase === 'working') {
+    const doing = [rec.brigade ? roleOf(rec.brigade.stage) : undefined, rec.activity].filter(Boolean).join(` ${'\u00b7'} `);
+    return { state: 'working', detail: doing ? `working (${clean(doing)})` : 'working' };
+  }
   return { state: 'starting', detail: 'starting' };
 }
 
@@ -94,12 +98,14 @@ export function startSupervisor(room: string, env: NodeJS.ProcessEnv = process.e
 
 export type Start = typeof startSupervisor;
 
-export function commisBrief(r: { room: string; parent: string; branch: string }, task: string, self: string): string {
+export function commisBrief(r: { room: string; parent: string; branch: string }, task: string, self: string, brigade = false): string {
   return [
     `You are ${r.room}, a commis of the chef session "${r.parent}". You work alone in this git worktree, on branch ${r.branch}.`,
     'Nobody is watching this session and nobody can answer a prompt while you run.',
     `- If you need a decision from the user, run \`${self} crew ask "<question>"\` and end your turn. The answer arrives as your next message.`,
-    `- When you are done, run \`${self} crew report "<what you did, what is left>"\` once.`,
+    brigade
+      ? '- You are one station of a brigade working on this task in turns. Your role instructions say what to hand over; do not run crew report.'
+      : `- When you are done, run \`${self} crew report "<what you did, what is left>"\` once.`,
     '- Commit your work. Do not push or open a pull request unless the task asks for it.',
     '',
     'Task:',
@@ -116,6 +122,8 @@ export interface SpawnOpts {
   repo?: string;
   model?: string;
   account?: string;
+  // Plan, cook and review as separate sessions instead of one.
+  brigade?: boolean;
 }
 
 export function spawnCommis(o: SpawnOpts, env: NodeJS.ProcessEnv = process.env, start: Start = startSupervisor): Room {
@@ -135,7 +143,7 @@ export function spawnCommis(o: SpawnOpts, env: NodeJS.ProcessEnv = process.env, 
   let branch = `crew/${room}`;
   for (let i = 2; git(top.out, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).ok; i++) branch = `crew/${room}-${i}`;
   const worktree = join(dirs(env).state, 'worktrees', room);
-  const brief = commisBrief({ room, parent: chef.room, branch }, o.brief, selfCommand(env));
+  const brief = commisBrief({ room, parent: chef.room, branch }, o.brief, selfCommand(env), o.brigade);
   const model = o.model ?? config.crew.model;
   const rec: Room = {
     room,
@@ -151,6 +159,7 @@ export function spawnCommis(o: SpawnOpts, env: NodeJS.ProcessEnv = process.env, 
     phase: 'starting',
     ...(model !== undefined ? { model } : {}),
     ...(account !== undefined ? { account } : {}),
+    ...(o.brigade ? { brigade: { stage: 'plan' as const, round: 0, sessions: {} } } : {}),
   };
   mkdirSync(dirname(worktree), { recursive: true });
   mustGit(top.out, ['worktree', 'add', '-b', branch, worktree, base]);
@@ -200,8 +209,12 @@ export function answer(room: string, text: string, env: NodeJS.ProcessEnv = proc
   assertAccountUsable(r, env);
   if (supervised(r)) killTree(r.supervisor!.pid);
   // Without a session to resume, the answer has to travel with the task.
-  const prompt = r.sessionId ? text : `${r.brief}\n\nFrom the user: ${text}`;
-  updateRoom(room, () => ({ prompt, phase: 'starting', question: undefined, report: undefined, failure: undefined, napReason: undefined, supervisor: undefined }), env);
+  // A follow-up to a finished brigade goes to the cuisinier, and through the pass again.
+  const follow = r.brigade !== undefined && (r.phase === 'reported' || r.phase === 'napping');
+  const sessionId = follow ? r.brigade!.sessions.cuisinier : r.sessionId;
+  const prompt = sessionId ? text : `${r.brief}\n\nFrom the user: ${text}`;
+  const brigade = follow ? { brigade: { ...r.brigade!, stage: 'cook' as const, round: 0 } } : {};
+  updateRoom(room, () => ({ prompt, sessionId, ...brigade, phase: 'starting', question: undefined, report: undefined, failure: undefined, napReason: undefined, supervisor: undefined }), env);
   start(room, env);
 }
 
@@ -210,7 +223,8 @@ export function answer(room: string, text: string, env: NodeJS.ProcessEnv = proc
 export function movedPrompt(r: Room): string {
   const task = r.brief ?? '';
   const last = r.prompt && r.prompt !== task ? (r.prompt.startsWith(task) ? r.prompt.slice(task.length) : r.prompt).trim() : '';
-  return `${task}\n\nAn earlier session already worked on this task in this worktree. Check git status and git log, then continue.${last ? `\n\nThe last message it was given:\n${last}` : ''}`;
+  const plan = r.brigade?.plan && !last.includes(r.brigade.plan) ? `\n\nThe plan:\n${r.brigade.plan}` : '';
+  return `${task}${plan}\n\nAn earlier session already worked on this task in this worktree. Check git status and git log, then continue.${last ? `\n\nThe last message it was given:\n${last}` : ''}`;
 }
 
 // Brings back a commis whose supervisor died or whose turn failed. It stays on its account unless the user
@@ -240,7 +254,7 @@ export function relink(room: string, o: { account?: string } = {}, env: NodeJS.P
       supervisor: undefined,
       claudePid: undefined,
       ...(done ? {} : { prompt, phase: 'starting', failure: undefined, question: undefined, report: undefined, napReason: undefined }),
-      ...(moving ? { account: o.account, sessionId: undefined } : {}),
+      ...(moving ? { account: o.account, sessionId: undefined, ...(r.brigade ? { brigade: { ...r.brigade, sessions: {} } } : {}) } : {}),
     }),
     env,
   );

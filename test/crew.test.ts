@@ -178,7 +178,7 @@ test('ghosts and orphans come with the fix', () => {
 test('end to end: the CLI starts a detached supervisor that finishes on its own', async () => {
   const s = setup();
   try {
-    const started = s.cli('crew', 'spawn', 'e2e', '--chef', 'app', '--brief', 'say hi');
+    const started = s.cli('crew', 'spawn', 'e2e', '--chef', 'app', '--brief', 'say hi', '--solo');
     assert.equal(started.code, 0, started.err);
     await until(() => room(s, 'app-e2e').archivedAt !== undefined, 'the supervisor to archive it');
     assert.equal(room(s, 'app-e2e').report?.text, 'hi there');

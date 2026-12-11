@@ -15,7 +15,7 @@ export interface Sandbox {
   git(...args: string[]): string;
   config(value: unknown): void;
   // What the fake Claude was called with.
-  calls(): { args: string[]; configDir: string | null; room?: string; prompt?: string; secrets: string[] }[];
+  calls(): { args: string[]; configDir: string | null; room?: string; role?: string; prompt?: string; secrets: string[] }[];
   cli(...args: string[]): { code: number | null; out: string; err: string };
   done(): void;
 }

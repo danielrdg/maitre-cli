@@ -1,5 +1,6 @@
 // `maitre-cli crew --watch`: the tree, refreshed, with the selection moved by the keys the footer names.
 import { emitKeypressEvents, type Key } from 'node:readline';
+import { readTalk } from './brigade.js';
 import { archive, crewTree, relink, type Tree } from './crew.js';
 import { clean, clip, lookOf, painter } from './theme.js';
 import { keys, renderCrew, rows } from './view.js';
@@ -21,7 +22,8 @@ export async function watch(env: NodeJS.ProcessEnv = process.env): Promise<numbe
     if (!list().some((r) => r.room === selected)) selected = list()[0]?.room;
     const width = stdout.columns ?? 80;
     const node = list().find((r) => r.room === selected)?.node;
-    const said = node?.rec.question ?? node?.rec.failure?.text ?? node?.rec.napReason ?? node?.rec.report?.text;
+    const heard = selected && node?.state === 'working' ? readTalk(selected, env).lines.at(-1) : undefined;
+    const said = node?.rec.question ?? node?.rec.failure?.text ?? node?.rec.napReason ?? node?.rec.report?.text ?? (heard ? `${heard.role}: ${heard.text}` : undefined);
     const detail = note || (said ? `${selected}: ${clean(said)}` : '');
     const lines = [...renderCrew(tree, { width, paint, folded, selected }), keys(paint), detail ? ` ${clip(detail, width - 2, paint.look)}` : ''];
     stdout.write(`\x1b[H\x1b[2J${lines.join('\n')}\n`);

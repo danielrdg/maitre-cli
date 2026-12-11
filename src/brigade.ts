@@ -1,0 +1,133 @@
+// The brigade: one task passes through stations, each a separate Claude session with its own model and role.
+// The sous-chef plans, the pass challenges the plan, the cuisinier does the work, and the pass checks it and
+// sends it back until it approves. Everything said on the way is kept in the room's talk file.
+import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { dirs } from './paths.js';
+import { assertName, type Room } from './rooms.js';
+
+export type Role = 'sous-chef' | 'cuisinier' | 'passe';
+export type Stage = 'plan' | 'critique' | 'cook' | 'review';
+export const ROLES = ['sous-chef', 'cuisinier', 'passe', 'plongeur'] as const;
+
+export interface Brigade {
+  stage: Stage;
+  // How many times the pass has sent the work back.
+  round: number;
+  plan?: string;
+  critiqued?: boolean;
+  // One conversation per role, resumed when the work comes back to it.
+  sessions: Partial<Record<Role, string>>;
+}
+
+export const roleOf = (s: Stage): Role => (s === 'plan' ? 'sous-chef' : s === 'cook' ? 'cuisinier' : 'passe');
+export const READ_ONLY: readonly Role[] = ['sous-chef', 'passe'];
+
+const SHIPPED = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'roles');
+
+// A role is a markdown file. One in <config>/roles replaces the one shipped here.
+export function rolePrompt(role: (typeof ROLES)[number], env: NodeJS.ProcessEnv = process.env): string {
+  for (const dir of [join(dirs(env).config, 'roles'), SHIPPED]) {
+    try {
+      const text = readFileSync(join(dir, `${role}.md`), 'utf8').trim();
+      if (text) return text;
+    } catch {
+      // Not there: try the next.
+    }
+  }
+  throw new Error(`no role file for ${role}`);
+}
+
+// Only an explicit approval approves: a reviewer that forgot its verdict has not passed the work.
+export function verdict(said: string): { approved: boolean; notes: string } {
+  const all = [...said.matchAll(/^\W*VERDICT:\s*(APPROVED|CHANGES)\b.*$/gim)];
+  const last = all.at(-1);
+  return { approved: last?.[1]?.toUpperCase() === 'APPROVED', notes: (last ? said.replace(last[0], '') : said).trim() };
+}
+
+const MAX_PLAN = 20_000;
+
+// The cases the pass will taste the work with stay with the pass.
+export const withoutHeldBack = (said: string): string => said.replace(/^\W*HELD BACK\b[^]*$/im, '').trim();
+
+export interface Step {
+  // What the talk shows for the hand-over.
+  note: string;
+  // Set when the brigade is finished: the report.
+  done?: string;
+  patch?: Partial<Room>;
+}
+
+// What happens after a station ends its turn having said `said`.
+export function advance(r: Room, said: string, o: { rounds: number; planReview: boolean }): Step {
+  const b = r.brigade!;
+  const to = (stage: Stage, prompt: string, more: Partial<Brigade> = {}): Partial<Room> => {
+    const next = { ...b, ...more, stage };
+    return { brigade: next, prompt, sessionId: next.sessions[roleOf(stage)] };
+  };
+  const cook = (plan: string, how: string) => ({ note: `sous-chef → cuisinier: ${how}`, patch: to('cook', `${r.brief}\n\nThe plan, from the sous-chef:\n${plan}`, { plan }) });
+
+  if (b.stage === 'plan') {
+    const plan = said.slice(0, MAX_PLAN);
+    if (b.critiqued) return cook(plan, 'the revised plan');
+    if (!o.planReview) return cook(plan, 'the plan');
+    return { note: 'sous-chef → passe: a plan to challenge', patch: to('critique', `${r.brief}\n\nThe sous-chef's plan follows. No code has been written yet. Challenge it.\n\n${plan}`, { plan }) };
+  }
+  if (b.stage === 'critique') {
+    const v = verdict(said);
+    if (v.approved) return { ...cook(b.plan ?? '', 'the plan'), note: 'passe → cuisinier: plan approved' };
+    return { note: 'passe → sous-chef: objections to the plan', patch: to('plan', `The pass objected to your plan:\n\n${withoutHeldBack(v.notes)}\n\nReply with the complete revised plan.`, { critiqued: true }) };
+  }
+  if (b.stage === 'cook') {
+    // A pass that has not seen the task yet needs it; one resumed from the critique or an earlier round does not.
+    const context = b.sessions.passe ? '' : `${r.brief}\n\nThe plan it followed:\n${b.plan ?? '(none)'}\n\n`;
+    const diff = r.base ? `git diff ${r.base}...HEAD` : 'git diff';
+    return { note: `cuisinier → passe: ready for review${b.round > 0 ? ` (round ${b.round + 1})` : ''}`, patch: to('review', `${context}The cuisinier says the work is ready:\n\n${said}\n\nReview what is in this worktree now (${diff}, git status).`) };
+  }
+  const v = verdict(said);
+  const rounds = b.round + 1;
+  if (v.approved) return { note: 'passe: approved', done: `Approved at the pass after ${rounds} review${rounds === 1 ? '' : 's'}.\n\n${v.notes}` };
+  if (rounds >= o.rounds) return { note: `passe: not approved after ${rounds} reviews`, done: `NOT approved at the pass after ${rounds} reviews. Still open:\n\n${v.notes}` };
+  return { note: 'passe → cuisinier: sent back', patch: to('cook', `The pass sent the work back:\n\n${v.notes}\n\nFix it, commit, and end with a short summary.`, { round: rounds }) };
+}
+
+// ---- talk -----------------------------------------------------------------------------------------------
+
+export interface Line {
+  at: number;
+  role: string;
+  kind: 'say' | 'tool' | 'pass';
+  text: string;
+  model?: string;
+}
+
+export const talkFile = (room: string, env: NodeJS.ProcessEnv = process.env): string => join(dirs(env).state, 'talk', `${assertName(room)}.jsonl`);
+
+// One writer per room, its supervisor, so appending needs no lock.
+export function say(room: string, line: Omit<Line, 'at'>, env: NodeJS.ProcessEnv = process.env): void {
+  const file = talkFile(room, env);
+  mkdirSync(dirname(file), { recursive: true });
+  appendFileSync(file, JSON.stringify({ at: Date.now(), ...line }) + '\n');
+}
+
+// The complete lines from byte `from` on, and where to read next.
+export function readTalk(room: string, env: NodeJS.ProcessEnv = process.env, from = 0): { lines: Line[]; next: number } {
+  let data: Buffer;
+  try {
+    data = readFileSync(talkFile(room, env));
+  } catch {
+    return { lines: [], next: from };
+  }
+  const end = data.lastIndexOf(10) + 1;
+  if (end <= from) return { lines: [], next: from };
+  const lines: Line[] = [];
+  for (const l of data.subarray(from, end).toString('utf8').split('\n')) {
+    try {
+      if (l) lines.push(JSON.parse(l));
+    } catch {
+      // A torn line is skipped.
+    }
+  }
+  return { lines, next: end };
+}

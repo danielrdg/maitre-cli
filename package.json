@@ -14,7 +14,8 @@
   },
   "files": [
     "bin",
-    "dist/src"
+    "dist/src",
+    "roles"
   ],
   "scripts": {
     "build": "tsc -p .",

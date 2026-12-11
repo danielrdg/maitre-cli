@@ -19,7 +19,7 @@ const accountMode = configDir ? read(join(configDir, 'fake-mode')) : undefined;
 const record = (extra) => {
   if (!process.env.FAKE_CLAUDE_LOG) return;
   const secrets = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'].filter((k) => process.env[k]);
-  appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ args, configDir, room: process.env.MAITRE_CLI_ROOM, secrets, ...extra }) + '\n');
+  appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ args, configDir, room: process.env.MAITRE_CLI_ROOM, role: process.env.MAITRE_CLI_ROLE, secrets, ...extra }) + '\n');
 };
 
 if (args[0] === 'auth') {
@@ -40,14 +40,22 @@ if (!args.includes('-p')) {
 }
 
 const prompt = readFileSync(0, 'utf8');
+const role = process.env.MAITRE_CLI_ROLE;
+// How often this role has already been called for this kind of prompt, to play "reject once".
+const before = (re) => (read(process.env.FAKE_CLAUDE_LOG ?? '') ?? '').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.role === role && re.test(c.prompt ?? '')).length;
+// A resumed station gets a short prompt, so the scenario is read from the room's first one too.
+const first = (read(process.env.FAKE_CLAUDE_LOG ?? '') ?? '').split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((c) => c.room === process.env.MAITRE_CLI_ROOM && c.prompt)?.prompt ?? '';
+const mode = accountMode ?? /\[fake:([a-z-]+)\]/.exec(prompt)?.[1] ?? /\[fake:([a-z-]+)\]/.exec(first)?.[1] ?? 'ok';
+const reviews = before(/work is ready/);
+const critiques = before(/Challenge it/);
 record({ prompt });
-const mode = accountMode ?? /\[fake:([a-z-]+)\]/.exec(prompt)?.[1] ?? 'ok';
+
 const resume = args.includes('--resume') ? args[args.indexOf('--resume') + 1] : undefined;
 const sessionId = resume ?? '11111111-1111-4111-8111-111111111111';
 const git = (...a) => spawnSync('git', a, { stdio: 'ignore' });
 const self = join(here, '..', 'bin', 'maitre-cli.js');
 
-if (mode === 'ask' && !resume) spawnSync(process.execPath, [self, 'crew', 'ask', 'Postgres or SQLite?'], { stdio: 'ignore' });
+if (mode === 'ask' && !resume && (role ?? 'sous-chef') === 'sous-chef') spawnSync(process.execPath, [self, 'crew', 'ask', 'Postgres or SQLite?'], { stdio: 'ignore' });
 if (mode === 'report') spawnSync(process.execPath, [self, 'crew', 'report', 'patched the parser, tests pass'], { stdio: 'ignore' });
 if (mode === 'dirty' || mode === 'commit') writeFileSync('work.txt', 'half done\n');
 if (mode === 'commit') {
@@ -56,6 +64,16 @@ if (mode === 'commit') {
 }
 if (mode === 'slow') await new Promise((r) => setTimeout(r, 60_000));
 
+// What each station of a brigade says.
+let speech;
+if (role === 'sous-chef') speech = /objected/.test(prompt) ? 'PLAN v2: do it the other way' : 'PLAN v1: do it';
+if (role === 'cuisinier') speech = /sent the work back/.test(prompt) ? 'fixed what the pass asked' : 'cooked it';
+if (role === 'passe') {
+  const review = /work is ready/.test(prompt);
+  const reject = review ? mode === 'reject-always' || (mode === 'reject-once' && reviews === 0) : mode === 'reject-plan' && critiques === 0;
+  speech = reject ? '1. the edge case is wrong\nHELD BACK\nsecret case\nVERDICT: CHANGES' : 'tasted it\nVERDICT: APPROVED';
+}
+
 const errors = ['usage-limit', 'billing', 'auth', 'throttled', 'overloaded'];
 const fixture = errors.includes(mode) ? mode : 'ok';
 for (const line of readFileSync(join(here, 'fixtures', `${fixture}.jsonl`), 'utf8').trim().split('\n')) {
@@ -63,6 +81,8 @@ for (const line of readFileSync(join(here, 'fixtures', `${fixture}.jsonl`), 'utf
   e.session_id = sessionId;
   const info = e.rate_limit_info ?? e.api_error_params?.rate_limit_info;
   if (info) info.resetsAt = Math.floor(Date.now() / 1000) + 3600;
+  if (speech && fixture === 'ok' && e.type === 'assistant') e.message.content[0].text = speech;
+  if (speech && fixture === 'ok' && e.type === 'result') e.result = speech;
   process.stdout.write(JSON.stringify(e) + '\n');
 }
 process.exitCode = fixture === 'ok' ? 0 : 1;

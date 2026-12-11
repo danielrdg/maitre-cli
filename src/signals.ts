@@ -6,7 +6,16 @@ import type { FailureKind } from './rooms.js';
 
 export type Outcome = { ok: true; text: string } | { ok: false; kind: FailureKind; text: string; resetsAt?: number };
 
-export function turnReader(): { feed(line: string): { sessionId?: string; activity?: string }; outcome(exitCode: number | null): Outcome } {
+// `sub` marks what a subagent said or did.
+export interface Seen {
+  sessionId?: string;
+  activity?: string;
+  said?: string;
+  tool?: string;
+  sub?: boolean;
+}
+
+export function turnReader(): { feed(line: string): Seen; outcome(exitCode: number | null): Outcome } {
   let result: Record<string, unknown> | undefined;
   let error: unknown;
   let apiError: unknown;
@@ -27,13 +36,24 @@ export function turnReader(): { feed(line: string): { sessionId?: string; activi
         rejected = e.rate_limit_info.status === 'rejected';
         resetsAt = rejected && typeof e.rate_limit_info.resetsAt === 'number' ? e.rate_limit_info.resetsAt * 1000 : undefined;
       }
-      // A subagent's error does not end the turn.
-      if (e.type === 'assistant' && !e.parent_tool_use_id) {
-        error = e.error;
-        apiError = e.api_error;
-        const content = isObject(e.message) && Array.isArray(e.message.content) ? e.message.content : [];
-        const tool = content.find((c): c is Record<string, unknown> => isObject(c) && c.type === 'tool_use');
-        if (tool) return { activity: String(tool.name) };
+      if (e.type === 'assistant') {
+        const sub = Boolean(e.parent_tool_use_id);
+        // A subagent's error does not end the turn.
+        if (!sub) {
+          error = e.error;
+          apiError = e.api_error;
+        }
+        const content = (isObject(e.message) && Array.isArray(e.message.content) ? e.message.content : []).filter(isObject);
+        const said = content.filter((c) => c.type === 'text' && typeof c.text === 'string').map((c) => c.text).join('\n').trim();
+        const use = content.find((c) => c.type === 'tool_use');
+        const input = use && isObject(use.input) ? use.input : {};
+        const about = [input.file_path, input.pattern, input.command, input.description, input.skill].find((v) => typeof v === 'string');
+        return {
+          ...(said ? { said } : {}),
+          ...(use ? { tool: `${String(use.name)}${about ? ` ${String(about).slice(0, 120)}` : ''}` } : {}),
+          ...(use && !sub ? { activity: String(use.name) } : {}),
+          ...(sub ? { sub } : {}),
+        };
       }
       if (e.type === 'result') result = e;
       return {};

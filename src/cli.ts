@@ -2,11 +2,13 @@
 import { readFileSync } from 'node:fs';
 import { accountCommand } from './account-cli.js';
 import { parse, Usage } from './args.js';
+import { readTalk, type Line } from './brigade.js';
 import { chefName, openChef, runChef } from './chef.js';
+import { loadConfig } from './config.js';
 import { adopt, answer, archive, ask, crewTree, logFile, relink, report, spawnCommis } from './crew.js';
-import { readRoom } from './rooms.js';
+import { isOpen, listRooms, readRoom } from './rooms.js';
 import { supervise } from './supervisor.js';
-import { clean, lookOf, painter } from './theme.js';
+import { clean, lookOf, painter, type Paint, type Tone } from './theme.js';
 import { renderCrew, renderDoctor, statusLine } from './view.js';
 import { addWord, removeWord, vocabulary } from './vocab.js';
 import { watch } from './watch.js';
@@ -17,7 +19,8 @@ export const USAGE = `maitre-cli: Claude Code agents as a crew
                                                          open your session (the chef)
   maitre-cli crew [--watch]                              the brigade, as a tree
   maitre-cli crew spawn <name> --brief "<task>" | --brief-file <path> [--repo <name>]
-                        [--model <m>] [--chef <room>] [--account <name>]
+                        [--model <m>] [--chef <room>] [--account <name>] [--solo]
+  maitre-cli crew talk [<room>] [--no-follow]            what the brigade says, as it happens
   maitre-cli crew show <room>                            a commis' report, question or error in full
   maitre-cli crew answer <room> "<text>"                 reply to a commis, or give it a follow-up
   maitre-cli crew relink <room> [--account <name>]       restart a commis, optionally on another account
@@ -44,6 +47,39 @@ function here(env: NodeJS.ProcessEnv): string {
   return env.MAITRE_CLI_ROOM;
 }
 
+const ROLE_TONE: Record<string, Tone> = { 'sous-chef': 'blue', cuisinier: 'green', passe: 'gold', plongeur: 'grey', commis: 'green' };
+
+export function talkLine(l: Line, p: Paint, room?: string): string[] {
+  const t = new Date(l.at);
+  const time = p.dim(`${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`);
+  const who = `${room ? p.dim(`${room} `) : ''}${p.bold(p.tone(ROLE_TONE[l.role] ?? 'cream', l.role))}${l.model ? p.dim(` (${clean(l.model)})`) : ''}`;
+  if (l.kind === 'pass') return [`${time} ${p.tone('neon', `${p.look.unicode ? '──' : '--'} ${clean(l.text)}`)}`];
+  if (l.kind === 'tool') return [`${time} ${who} ${p.dim(`${p.look.unicode ? '↳' : '>'} ${clean(l.text)}`)}`];
+  return [`${time} ${who}`, ...l.text.split('\n').map((x) => `      ${clean(x)}`)];
+}
+
+// One room, or every open commis. Following ends when none of them is still at work.
+async function talk(room: string | undefined, follow: boolean, paint: Paint, env: NodeJS.ProcessEnv): Promise<number> {
+  if (room !== undefined && !readRoom(room, env)) throw new Error(`no room named ${room}`);
+  const at = new Map<string, number>();
+  const busy = (name: string) => {
+    const r = readRoom(name, env);
+    return isOpen(r) && (r.phase === 'starting' || r.phase === 'working');
+  };
+  for (;;) {
+    const rooms = room !== undefined ? [room] : listRooms(env).filter((r) => r.parent !== undefined && (r.archivedAt === undefined || at.has(r.room))).map((r) => r.room);
+    // Asked before reading, so the lines a room wrote while finishing are still printed.
+    const more = rooms.some(busy);
+    for (const name of rooms) {
+      const { lines, next } = readTalk(name, env, at.get(name) ?? 0);
+      at.set(name, next);
+      for (const l of lines) print(...talkLine(l, paint, room === undefined ? name : undefined));
+    }
+    if (!follow || !more) return 0;
+    await new Promise((f) => setTimeout(f, 400));
+  }
+}
+
 async function crew(argv: string[], env: NodeJS.ProcessEnv): Promise<number> {
   const paint = painter(lookOf(env));
   const width = process.stdout.columns;
@@ -61,15 +97,20 @@ async function crew(argv: string[], env: NodeJS.ProcessEnv): Promise<number> {
       return healthy ? 0 : 1;
     }
     case 'spawn': {
-      const { values: v, positionals } = parse(rest, { brief: { type: 'string' }, 'brief-file': { type: 'string' }, model: { type: 'string' }, chef: { type: 'string' }, account: { type: 'string' }, repo: { type: 'string' } }, 1);
+      const { values: v, positionals } = parse(rest, { brief: { type: 'string' }, 'brief-file': { type: 'string' }, model: { type: 'string' }, chef: { type: 'string' }, account: { type: 'string' }, repo: { type: 'string' }, solo: { type: 'boolean' } }, 1);
       if ((v.brief === undefined) === (v['brief-file'] === undefined)) throw new Usage('give one of --brief or --brief-file');
       const brief = (v.brief ?? readFileSync(v['brief-file']!, 'utf8')).trim();
       if (!brief) throw new Usage('the brief is empty');
       const chef = v.chef ?? env.MAITRE_CLI_ROOM;
       if (!chef) throw new Error('no chef: run this inside maitre-cli claude, or pass --chef <room>');
-      const r = spawnCommis({ chef, name: positionals[0]!, brief, cwd: process.cwd(), ...(v.repo ? { repo: v.repo } : {}), ...(v.model ? { model: v.model } : {}), ...(v.account ? { account: v.account } : {}) }, env);
-      print(`started ${r.room} (commis of ${r.parent}) on branch ${r.branch}${r.account ? `, account ${r.account}` : ''}`, `worktree: ${r.worktree}`);
+      const r = spawnCommis({ chef, name: positionals[0]!, brief, cwd: process.cwd(), ...(v.repo ? { repo: v.repo } : {}), ...(v.model ? { model: v.model } : {}), ...(v.account ? { account: v.account } : {}), brigade: !v.solo && loadConfig(env).crew.brigade.enabled }, env);
+      print(`started ${r.room} (commis of ${r.parent}) on branch ${r.branch}${r.account ? `, account ${r.account}` : ''}`, `worktree: ${r.worktree}`, ...(r.brigade ? [`a brigade works on it; follow the talk: maitre-cli crew talk ${r.room}`] : []));
       return 0;
+    }
+    case 'talk': {
+      const names = rest.filter((a) => a !== '--no-follow');
+      if (names.length > 1 || names[0]?.startsWith('-')) throw new Usage('crew talk [<room>] [--no-follow]');
+      return talk(names[0], names.length === rest.length && process.stdout.isTTY === true, paint, env);
     }
     case 'report':
     case 'ask': {
