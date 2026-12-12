@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { RoomHeader, RoomPanel, TalkItem } from '../src/api';
 import { roomUpdate, Sent } from '../src/updates';
 
-const header = { room: 'a', state: 'blocked' } as RoomHeader;
+const header = { room: 'a', detail: 'asks: which?' } as RoomHeader;
 const panel: RoomPanel = { kind: 'ask', text: 'which?' };
 const line = { text: 'hm' } as TalkItem;
 
