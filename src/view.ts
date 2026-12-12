@@ -3,7 +3,9 @@ import { basename } from 'node:path';
 import { diagnose, needsYou, type Chef, type Node, type State, type Tree } from './crew.js';
 import { box, clean, clip, glyphs, padEnd, visibleLength, type Paint, type Tone } from './theme.js';
 
-const TONE: Record<State, Tone> = { open: 'blue', away: 'grey', starting: 'gold', working: 'green', blocked: 'red', reported: 'neon', napping: 'grey', failed: 'red', ghost: 'gold', orphan: 'red' };
+export const TONE: Record<State, Tone> = { open: 'blue', away: 'grey', starting: 'gold', working: 'green', blocked: 'red', reported: 'neon', napping: 'grey', failed: 'red', ghost: 'gold', orphan: 'red' };
+// The colour of each station in the talk.
+export const ROLE_TONE: Record<string, Tone> = { 'sous-chef': 'blue', cuisinier: 'green', passe: 'gold', plongeur: 'grey', commis: 'green' };
 
 export function mark(state: State, p: Paint): string {
   const g = glyphs(p.look);

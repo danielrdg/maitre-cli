@@ -9,8 +9,8 @@ import { canRunTests, commandOf } from './checks.js';
 import { adopt, answer, archive, ask, crewTree, logFile, news, prune, relink, report, spawnCommis } from './crew.js';
 import { isOpen, listRooms, readRoom } from './rooms.js';
 import { supervise } from './supervisor.js';
-import { clean, lookOf, painter, type Paint, type Tone } from './theme.js';
-import { money, renderCrew, renderDoctor, statusLine } from './view.js';
+import { clean, lookOf, painter, type Paint } from './theme.js';
+import { money, renderCrew, renderDoctor, ROLE_TONE, statusLine } from './view.js';
 import { addWord, removeWord, vocabulary } from './vocab.js';
 import { watch } from './watch.js';
 
@@ -49,8 +49,6 @@ function here(env: NodeJS.ProcessEnv): string {
   if (!env.MAITRE_CLI_ROOM) throw new Error('not inside a maitre-cli session (MAITRE_CLI_ROOM is not set)');
   return env.MAITRE_CLI_ROOM;
 }
-
-const ROLE_TONE: Record<string, Tone> = { 'sous-chef': 'blue', cuisinier: 'green', passe: 'gold', plongeur: 'grey', commis: 'green' };
 
 export function talkLine(l: Line, p: Paint, room?: string): string[] {
   const t = new Date(l.at);
