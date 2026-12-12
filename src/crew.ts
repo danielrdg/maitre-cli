@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describeMark, getAccount, marks, pickAccount, priority } from './accounts.js';
 import { remind, roleOf, talkFile } from './brigade.js';
-import { testRules } from './checks.js';
+import { runnerRules, testRules } from './checks.js';
 import { loadConfig, type Config } from './config.js';
 import { ghPrCheck, git, mustGit, pendingWork, type PrCheck } from './git.js';
 import { pickRepo } from './repos.js';
@@ -203,6 +203,7 @@ export function spawnCommis(o: SpawnOpts, env: NodeJS.ProcessEnv = process.env, 
   const brief = commisBrief({ room, parent: chef.room, branch }, o.brief, selfCommand(env), o.brigade);
   const model = o.model ?? config.crew.model;
   const tools = config.crew.detectTests ? testRules(top.out) : [];
+  const runners = o.brigade && config.crew.detectRunners ? runnerRules(top.out) : [];
   const rec: Room = {
     room,
     parent: chef.room,
@@ -218,6 +219,7 @@ export function spawnCommis(o: SpawnOpts, env: NodeJS.ProcessEnv = process.env, 
     ...(model !== undefined ? { model } : {}),
     ...(account !== undefined ? { account } : {}),
     ...(tools.length > 0 ? { tools } : {}),
+    ...(runners.length > 0 ? { runners } : {}),
     ...(o.brigade ? { brigade: { stage: 'plan' as const, round: 0, sessions: {} } } : {}),
   };
   mkdirSync(dirname(worktree), { recursive: true });

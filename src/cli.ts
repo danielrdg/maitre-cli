@@ -5,7 +5,7 @@ import { parse, Usage } from './args.js';
 import { readTalk, type Line } from './brigade.js';
 import { chefName, openChef, runChef } from './chef.js';
 import { loadConfig } from './config.js';
-import { canRunTests } from './checks.js';
+import { canRunTests, commandOf } from './checks.js';
 import { adopt, answer, archive, ask, crewTree, logFile, news, prune, relink, report, spawnCommis } from './crew.js';
 import { isOpen, listRooms, readRoom } from './rooms.js';
 import { supervise } from './supervisor.js';
@@ -109,11 +109,11 @@ async function crew(argv: string[], env: NodeJS.ProcessEnv): Promise<number> {
       const { crew: conf } = loadConfig(env);
       const r = spawnCommis({ chef, name: positionals[0]!, brief, cwd: process.cwd(), ...(v.repo ? { repo: v.repo } : {}), ...(v.model ? { model: v.model } : {}), ...(v.account ? { account: v.account } : {}), brigade: !v.solo && conf.brigade.enabled }, env);
       const tests = r.tools
-        ? [`it may run the tests: ${r.tools.map((t) => t.slice(5, -3)).join(', ')}`]
+        ? [`it may run the tests: ${r.tools.map(commandOf).join(', ')}`]
         : canRunTests(conf.allowedTools)
           ? []
           : [`it cannot run tests${r.brigade ? ', so the pass can only read the diff' : ''}: no test command was found; add a rule such as "Bash(npm test:*)" to crew.allowedTools`];
-      print(`started ${r.room} (commis of ${r.parent}) on branch ${r.branch}${r.account ? `, account ${r.account}` : ''}`, `worktree: ${r.worktree}`, ...tests, ...(r.brigade ? [`a brigade works on it; follow the talk: maitre-cli crew talk ${r.room}`] : []));
+      print(`started ${r.room} (commis of ${r.parent}) on branch ${r.branch}${r.account ? `, account ${r.account}` : ''}`, `worktree: ${r.worktree}`, ...tests, ...(r.runners ? [`its pass may also run, for its own cases: ${r.runners.map(commandOf).join(', ')}`] : []), ...(r.brigade ? [`a brigade works on it; follow the talk: maitre-cli crew talk ${r.room}`] : []));
       return 0;
     }
     case 'talk': {

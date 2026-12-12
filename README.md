@@ -92,7 +92,7 @@ Three rules are enforced by `maitre-cli`, not left to the prompts:
 
 - The pass's test cases are held back. They are written before the code and never shown to the sous-chef or the cuisinier, so the work cannot be shaped to pass them. The cuisinier only learns of a case that failed.
 - Only a last line of `VERDICT: APPROVED` approves. A review with no verdict counts as sent back.
-- The sous-chef and the pass run without `Edit` and `Write`.
+- The sous-chef and the pass run without `Edit` and `Write`. The pass may still start the repository's interpreter for its cases (see Tests).
 
 Watch them talk while they work:
 
@@ -147,7 +147,9 @@ The held-back cases are also kept in the room's record. A pass that has to start
 
 **Permissions.** A commis runs with `--permission-mode acceptEdits` and nobody to approve anything else: it can edit files, `git add`, `git commit`, report and ask. Everything else that would prompt is denied.
 
-**Tests.** The pass is told to run the tests, so a commis may also run the test command its repository declares: `npm test` (or `pnpm`, `yarn`, `bun`) when `package.json` has a `test` script, `cargo test`, `go test`, `pytest`, `./gradlew test`, `mvn test` and `make test`, each when its file is there. `crew spawn` says which ones it found. That command runs code from the repository, which the commis can edit, so it is no longer limited to editing files: set `"detectTests": false` in `crew` if you do not want that. With no test command found and no rule of your own in `crew.allowedTools`, `crew spawn` warns that the pass can only read the diff.
+**Tests.** The pass is told to run the tests, so a commis may also run the test command its repository declares: `npm test` (or `pnpm`, `yarn`, `bun`) when `package.json` has a `test` script, `cargo test`, `go test`, `pytest`, `./gradlew test`, `mvn test` and `make test`, each when its file is there. `crew spawn` says which ones it found. That command runs code from the repository, which the commis can edit, so it is no longer limited to editing files: set `"detectTests": false` in `crew` if you do not want that. In a brigade, the pass may also start the interpreter of what the repository is written in, to execute cases that are in no test file: `node` (or `bun`) with a `package.json`, `python` and `python3`, `go run` and `cargo run`. No other station gets that rule. The pass still has no `Edit` or `Write`, but a script it runs can write files, so that rule is no longer a guarantee that the pass changes nothing: set `"detectRunners": false` to withhold the interpreter.
+
+With no test command found and no rule of your own in `crew.allowedTools`, `crew spawn` warns that the pass can only read the diff.
 
 **Places.** At most `crew.maxActive` commis (4) run Claude at the same time, over all chefs. The others wait, oldest first, and show as `queued`. A commis that asks, fails or reports frees its place. `0` removes the limit.
 
@@ -204,6 +206,7 @@ Set `"statusLine": false` to keep your own. maitre-cli never edits your Claude s
     "permissionMode": "acceptEdits",
     "allowedTools": ["Bash(git add:*)", "Bash(git commit:*)"],
     "detectTests": true,
+    "detectRunners": true,
     "maxActive": 4,
     "idleMinutes": 20,
     "retries": 3,
@@ -251,7 +254,8 @@ Checked with the real Claude Code 2.1.341 and a real claude.ai login on Linux, o
 Checked with the real Claude Code 2.1.346 and a real claude.ai login on Linux, once, with `claude -p`:
 
 - that what a `UserPromptSubmit` hook passed with `--settings` prints reaches the model with the prompt;
-- that the `result` line carries `total_cost_usd` and `usage`.
+- that the `result` line carries `total_cost_usd` and `usage`;
+- that the rule `Bash(node:*)` lets `node -e "..."` and `node --input-type=module -e "..."` run with the flags a station gets, while `python3 -c` is denied.
 
 Not verified:
 
