@@ -91,3 +91,6 @@ export function label(platform: string, action: Action): string {
   const key = b.key === 'tab' ? 'Tab' : b.key.toUpperCase();
   return [b.meta ? 'Cmd' : '', b.ctrl ? 'Ctrl' : '', b.alt ? 'Alt' : '', b.shift ? 'Shift' : '', key].filter(Boolean).join('+');
 }
+
+// The field for an answer takes either key; the page names the one of the system.
+export const sendLabel = (platform: string): string => (platform === 'darwin' ? 'Cmd+Enter' : 'Ctrl+Enter');

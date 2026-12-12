@@ -58,6 +58,8 @@ interface Item {
 
 export interface CommisItem extends Item {
   kind: 'commis';
+  // The CLI's state, which says the group.
+  state: string;
   station: string;
   model: string;
 }
@@ -66,7 +68,18 @@ export interface ChefItem extends Item {
   kind: 'chef';
   // Its Claude session is not running.
   closed: boolean;
-  children: CommisItem[];
+  // How many open commis it has.
+  crew: number;
+  // Only the groups that hold something.
+  groups: CommisGroup[];
+}
+
+export type GroupKey = 'needs' | 'working' | 'queued' | 'finished';
+
+export interface CommisGroup {
+  key: GroupKey;
+  label: string;
+  items: CommisItem[];
 }
 
 export interface SidebarModel {

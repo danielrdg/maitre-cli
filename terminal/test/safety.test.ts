@@ -10,7 +10,7 @@ const read = (...parts: string[]) => readFileSync(join(root, ...parts), 'utf8');
 test('no code turns off a protection or puts text in the page as markup', () => {
   const files = [...readdirSync(join(root, 'src')).map((f) => join('src', f)), 'build.mjs', 'test.mjs', 'package.json'];
   for (const file of files) {
-    for (const banned of ['no-sandbox', 'sandbox: false', 'nodeIntegration: true', 'contextIsolation: false', 'innerHTML', 'outerHTML', 'insertAdjacentHTML']) {
+    for (const banned of ['no-sandbox', 'sandbox: false', 'nodeIntegration: true', 'contextIsolation: false', 'innerHTML', 'outerHTML', 'insertAdjacentHTML', 'createContextualFragment', 'document.write']) {
       assert.ok(!read(file).includes(banned), `${file} contains ${banned}`);
     }
   }

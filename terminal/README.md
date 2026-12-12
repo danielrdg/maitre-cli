@@ -10,13 +10,21 @@ built on xterm.js and node-pty, meant to run on Linux, macOS and Windows.
   of the window. Closing the last tab closes the window.
 - **Chef tabs.** "new chef" asks for a folder and opens `maitre-cli claude --room <name>` there. The tab is marked
   `◆` and tied to that room. When `maitre-cli` is not on `PATH`, the tab says so.
-- **The crew at the left.** Every open chef and its commis: state mark, name, what it is doing, the station it is at,
-  its model and what it has cost. A commis that asks or failed stands out and is counted in the badge. Drag the edge to
-  resize it, or collapse it. Clicking a chef goes to its tab.
-- **A room view.** Clicking a commis opens a tab with its state, repository, branch, account and cost per station, and
-  what its brigade says and does, live. A question has a field to answer it, a failure a button to restart it, a
-  report is shown with a field for a follow-up. "Restart" and "Archive" do what `crew relink` and `crew archive` do,
-  and show the refusal when there is one.
+- **The crew at the left.** Every chef and its commis. A closed chef with no open commis is left out. Each chef's
+  commis are grouped, with a count: those that need you (a question, a failure, a supervisor that is gone), working,
+  queued, and finished (reported or napping), which starts folded. A row has the state mark, name and cost, then what
+  it is doing, its station and model; hover for what the width cuts. A commis that asks or failed stands out and is
+  counted in the badge. Drag the edge to resize it, or collapse it. Clicking a chef goes to its tab.
+- **A room view.** Clicking a commis opens a tab with one column: a short header (state, repository, branch, account,
+  total cost; hover it for the cost of each station), then the question, error or report, then what its brigade says
+  and does, live. Hand-overs between stations are separators, tool calls are lighter than speech. A report that is
+  also the last thing said is shown once. Under the column, always in sight: the field for an answer or a follow-up,
+  "Restart" and "Archive", which do what `crew relink` and `crew archive` do and show the refusal when there is one.
+  A room with a question, a failure or a report opens at it; any other opens at the latest line. The view follows new
+  lines while you are at the bottom.
+- **Markdown.** Reports, questions, errors and speech are shown with headings, emphasis, lists, tables, code and
+  links. A single line break is a line break. A very long paragraph, and nesting more than eight deep, are shown as
+  plain text.
 - **Notices.** When a commis asks, fails or reports while the window is not focused, a system notification, once for
   each event. Clicking it opens that room.
 
@@ -36,8 +44,9 @@ where npm installs a `.cmd` file, the app runs the script it points at with the 
 
 ## Running it
 
-Needs Node 22.12 or newer (Electron's installer asks for it) and what [node-pty](https://github.com/microsoft/node-pty)
-needs to compile: on Linux, `make`, `python3` and a C++ compiler.
+Needs Node 22.12 or newer, which Electron 45 and its downloader `@electron/get` declare, and what
+[node-pty](https://github.com/microsoft/node-pty) needs to compile: on Linux, `make`, `python3` and a C++ compiler.
+`npm test`, which does not start Electron, has also passed on Node 20.19.
 
 ```sh
 cd terminal
@@ -106,8 +115,9 @@ invalid value is ignored with a warning. They are read when the app starts.
 
 The page runs with context isolation and Chromium's sandbox, without Node, and reaches the main process only through
 [`src/preload.ts`](src/preload.ts). The main process checks every message. What the agents say is put in the page as
-text, never as markup. The Content-Security-Policy lets the page load only its own files and connect nowhere. Only
-`http` and `https` links are opened.
+text, never as markup: Markdown is read into a tree ([`src/markdown.ts`](src/markdown.ts)) and built as elements
+holding text. An image becomes a link and nothing is loaded. The Content-Security-Policy lets the page load only its
+own files and connect nowhere. Only `http` and `https` links are links, and only those are opened.
 
 ## Not done
 
@@ -120,15 +130,16 @@ text, never as markup. The Content-Security-Policy lets the page load only its o
 
 ## What has and has not been verified
 
-`npm test` passes on Linux with Node 20.19. It covers the modules that hold the logic, and loads the built main
-process with stand-ins for Electron and node-pty.
+`npm test` passes on Linux with Node 20.19. It covers the modules that hold the logic, the Markdown parser among
+them, and loads the built main process with stand-ins for Electron and node-pty.
+
+The first version of the app was opened on Linux (X11), with 17 commis, and worked.
 
 Not verified:
 
-- the app on a real display, on any of the three systems: no window has been opened. So nothing in the page
-  (`page.ts`, `ui-term.ts`, `ui-crew.ts`) has run, only been type-checked and bundled;
-- a real shell through node-pty, ConPTY and PowerShell included, and a real chef tab;
-- answer, restart and archive against a real `maitre-cli` from the app;
-- system notifications and clicking them;
-- the packaged app: there is none;
-- macOS and Windows. The CI job builds and tests there, and it has not run yet.
+- the changes made after that run (Markdown, the one-column room view, the grouped sidebar, the tabs): they have not
+  been seen on a display. Nothing in the new `page.ts`, `ui-crew.ts`, `ui-markdown.ts` or `page.css` has run in a
+  window, only been type-checked and bundled;
+- macOS and Windows: the app has never been tried there, ConPTY and PowerShell included;
+- which of chef tabs, answer, restart, archive and notifications were used in that first run;
+- the packaged app: there is none.

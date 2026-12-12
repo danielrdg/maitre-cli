@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actionFor, bindingFor, keymap, label, type Action, type Keys } from '../src/keymap';
+import { actionFor, bindingFor, keymap, label, sendLabel, type Action, type Keys } from '../src/keymap';
+
+test('the key that sends an answer is named for the system', () => {
+  assert.deepEqual(['darwin', 'linux', 'win32'].map(sendLabel), ['Cmd+Enter', 'Ctrl+Enter', 'Ctrl+Enter']);
+});
 
 const press = (key: string, code: string, ...mods: ('ctrl' | 'shift' | 'alt' | 'meta')[]): Keys => ({ key, code, ctrl: mods.includes('ctrl'), shift: mods.includes('shift'), alt: mods.includes('alt'), meta: mods.includes('meta') });
 const PLATFORMS = ['linux', 'darwin', 'win32'];

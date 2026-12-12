@@ -37,18 +37,24 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .row .name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 .row.chef .name { font-weight: bold; }
 .row .sub { color: var(--grey); font-size: 11px; }
-.row .sub span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.row .sub .state { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.row .sub .where { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; }
 .heading, .empty { color: var(--grey); padding: 6px 8px; }
+.group { display: block; width: 100%; box-sizing: border-box; text-align: left; border: 0; border-radius: 0; padding: 5px 8px 1px 22px; color: var(--grey); font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; }
+button.group { font-size: 10px; }
+.group.needs { color: var(--red); }
 
 nav { display: flex; align-items: center; gap: 4px; padding: 4px 4px 0; border-bottom: 1px solid var(--line); }
-#tabs { display: flex; flex: 0 1 auto; min-width: 0; gap: 2px; }
-.tab { display: flex; align-items: center; min-width: 40px; max-width: 220px; border: 1px solid var(--line); border-bottom: 0; border-radius: 5px 5px 0 0; padding: 3px 2px 3px 10px; color: var(--grey); cursor: pointer; }
-.tab.current { background: var(--panel); color: var(--cream); }
-.tab span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.tab.chef span::before { content: "◆ "; color: var(--gold); }
-.tab.room span::before { content: "● "; color: var(--neon); }
-.tab button { border: 0; padding: 0 5px; }
-nav > button { flex: none; margin-bottom: 3px; }
+#tabs { display: flex; flex: 1 1 auto; min-width: 0; overflow: hidden; gap: 2px; }
+/* As wide as its title, and narrower only when the row is full. */
+.tab { display: flex; align-items: center; flex: 0 1 auto; min-width: 56px; max-width: 360px; white-space: nowrap; border: 1px solid var(--line); border-top-width: 2px; border-bottom: 0; border-radius: 5px 5px 0 0; padding: 3px 2px 3px 10px; color: var(--grey); cursor: pointer; }
+.tab:hover { color: var(--cream); }
+.tab.current { background: var(--panel); color: var(--cream); border-top-color: var(--neon); }
+.tab .label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tab.chef .label::before { content: "◆ "; color: var(--gold); }
+.tab.room .label::before { content: "● "; color: var(--neon); }
+.tab .close { flex: none; border: 0; padding: 0 5px; }
+nav > button { flex: none; margin-bottom: 3px; white-space: nowrap; }
 
 #findbar { display: flex; gap: 4px; justify-content: flex-end; padding: 4px; }
 #views { flex: 1; position: relative; min-height: 0; }
@@ -58,18 +64,55 @@ nav > button { flex: none; margin-bottom: 3px; }
 #status { padding: 4px 8px; border-top: 1px solid var(--line); }
 .refused { color: var(--red); }
 
-.room { display: flex; flex-direction: column; gap: 8px; padding: 12px 16px; box-sizing: border-box; user-select: text; }
-.room h2 { margin: 0; font-size: 16px; }
-.room dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 6px 0 0; }
-.room dt { color: var(--grey); }
-.room dd { margin: 0; overflow-wrap: anywhere; }
-.asks { border: 1px solid var(--line); border-left: 3px solid var(--gold); border-radius: 4px; padding: 8px 10px; max-height: 45%; overflow-y: auto; flex: none; }
+.room { display: flex; flex-direction: column; user-select: text; }
+.room > header { flex: none; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+.room .title { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
+.room h2 { margin: 0; min-width: 0; font-size: 16px; overflow: hidden; text-overflow: ellipsis; }
+.room .detail { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--grey); }
+.room > header .meta { margin-top: 2px; color: var(--grey); font-size: 11px; overflow-wrap: anywhere; }
+.scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 16px; line-height: 1.45; overflow-wrap: anywhere; }
+/* One column that stays easy to read in a wide window. */
+.scroll > * { max-width: 900px; }
+.dock { flex: none; padding: 8px 16px; border-top: 1px solid var(--line); background: var(--panel); }
+.dock textarea { display: block; width: 100%; box-sizing: border-box; height: 56px; min-height: 40px; max-height: 40vh; margin-bottom: 6px; resize: vertical; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.actions span { min-width: 0; max-height: 4.5em; overflow-y: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
+button.primary { border-color: var(--neon); }
+
+.asks { border-left: 3px solid var(--gold); padding: 2px 0 2px 12px; margin-bottom: 16px; }
 .asks.ask, .asks.failed { border-left-color: var(--red); }
-.asks pre { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
-.asks textarea { display: block; width: 100%; box-sizing: border-box; min-height: 60px; margin-bottom: 6px; resize: vertical; }
-.actions { display: flex; gap: 8px; align-items: center; }
-.talk { flex: 1; min-height: 0; overflow-y: auto; border-top: 1px solid var(--line); padding-top: 6px; font-family: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace; font-size: 12px; }
-.talk .said { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 6px; }
-.talk .time, .talk .model, .talk .tool { color: var(--grey); }
-.talk .who { font-weight: bold; }
-.talk .pass { color: var(--neon); }
+.asks > .label { color: var(--grey); font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; }
+
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { margin: 0.8em 0 0.4em; font-size: 1em; font-weight: bold; }
+.md h1 { font-size: 1.25em; }
+.md h2 { font-size: 1.1em; }
+.md p, .md ul, .md ol, .md pre, .md blockquote, .md .table-wrap { margin: 0.4em 0; }
+.md ul, .md ol { padding-left: 1.4em; }
+.md li > ul, .md li > ol { margin: 0; }
+.md code { font-family: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace; font-size: 0.92em; background: var(--panel); border: 1px solid var(--line); border-radius: 3px; padding: 0 3px; }
+.md pre { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; white-space: pre-wrap; }
+.md pre code { background: none; border: 0; padding: 0; }
+.md .table-wrap { overflow-x: auto; }
+.md table { border-collapse: collapse; }
+/* Words are not broken in a cell to squeeze the table: it scrolls instead. */
+.md th, .md td { border: 1px solid var(--line); padding: 3px 8px; text-align: left; vertical-align: top; overflow-wrap: break-word; }
+.md th { background: var(--panel); font-weight: bold; }
+.md a { color: var(--blue); text-decoration: underline; cursor: pointer; }
+.md blockquote { margin-left: 0; border-left: 3px solid var(--line); padding-left: 10px; color: var(--grey); }
+.md hr { border: 0; border-top: 1px solid var(--line); }
+.md.plain { white-space: pre-wrap; }
+
+.said.say { margin: 0 0 12px; }
+.say > .meta { display: flex; align-items: baseline; gap: 8px; font-size: 11px; }
+.say > .meta .who { font-weight: bold; font-size: 12px; }
+.say > .meta .model { color: var(--grey); }
+.say > .meta .time { margin-left: auto; color: var(--grey); }
+.said.tool { margin: 0 0 4px; color: var(--grey); font-family: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace; font-size: 11px; }
+.said.pass { display: flex; align-items: center; gap: 8px; margin: 16px 0; color: var(--neon); text-align: center; }
+.said.pass::before, .said.pass::after { content: ""; flex: 1; min-width: 16px; border-top: 1px solid var(--line); }
+.said.pass .time { order: 1; color: var(--grey); font-size: 11px; }
+.echo, .talk + .empty { color: var(--grey); font-style: italic; padding: 0; }
+
+:is(button, .row, .tab, a, .scroll):focus-visible { outline: 2px solid var(--neon); outline-offset: -2px; }

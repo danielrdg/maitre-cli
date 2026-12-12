@@ -136,7 +136,9 @@ export function readTalk(room: string, env: NodeJS.ProcessEnv = process.env, fro
   const lines: Line[] = [];
   for (const l of data.subarray(from, end).toString('utf8').split('\n')) {
     try {
-      if (l) lines.push(JSON.parse(l));
+      const line: unknown = l ? JSON.parse(l) : undefined;
+      // Valid JSON that is not an object is no line of talk.
+      if (typeof line === 'object' && line !== null && !Array.isArray(line)) lines.push(line as Line);
     } catch {
       // A torn line is skipped.
     }

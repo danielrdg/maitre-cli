@@ -2,12 +2,12 @@
 // all, goes in, so that an idle crew sends nothing.
 import { roleOf } from '../../src/brigade.js';
 import { crewTree, needsYou, type Chef, type Node, type Tree } from '../../src/crew.js';
-import { clean, clip } from '../../src/theme.js';
+import { clean } from '../../src/theme.js';
 import { minutes, money } from '../../src/view.js';
 import type { ChefItem, CommisItem, SidebarModel } from './api';
+import { groupCommis } from './groups';
 import { stateMark } from './look';
 
-const short = (s: string): string => clip(clean(s), 200, { color: 'none', unicode: true });
 const cost = (usd: number): string => (usd > 0 ? money(usd) : '-');
 
 function commis(n: Node, now: number): CommisItem {
@@ -19,11 +19,13 @@ function commis(n: Node, now: number): CommisItem {
     kind: 'commis',
     ...stateMark(n.state),
     name: r.room,
+    state: n.state,
     station: r.brigade ? roleOf(r.brigade.stage) : '-',
     model: clean(n.model ?? r.model ?? '-'),
     cost: cost(r.spend?.usd ?? 0),
     needsYou: needsYou(n),
-    detail: short(detail),
+    // In full: the page cuts it to the width and shows the rest on hover.
+    detail: clean(detail),
   };
 }
 
@@ -38,13 +40,15 @@ function chef(c: Chef, now: number): ChefItem {
     detail: `${c.state === 'away' ? 'closed, ' : ''}${c.children.length} crew${hot > 0 ? ` · ${hot} needs you` : ''}`,
     cost: cost(c.children.reduce((a, k) => a + (k.rec.spend?.usd ?? 0), 0)),
     needsYou: hot > 0,
-    children: c.children.map((k) => commis(k, now)),
+    crew: c.children.length,
+    groups: groupCommis(c.children.map((k) => commis(k, now))),
   };
 }
 
 export function sidebarModel(tree: Tree, now: number): SidebarModel {
   return {
-    chefs: tree.chefs.map((c) => chef(c, now)),
+    // A closed chef with no open commis has nothing to show.
+    chefs: tree.chefs.filter((c) => c.state !== 'away' || c.children.length > 0).map((c) => chef(c, now)),
     orphans: tree.orphans.map((o) => commis(o, now)),
     badge: [...tree.chefs.flatMap((c) => c.children), ...tree.orphans].filter(needsYou).length,
   };

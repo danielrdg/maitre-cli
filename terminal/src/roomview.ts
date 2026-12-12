@@ -39,14 +39,16 @@ const two = (n: number): string => String(n).padStart(2, '0');
 
 export function talkLines(lines: Line[]): TalkItem[] {
   return lines.map((l) => {
-    const t = new Date(l.at);
+    // The file is read from disk: a line may lack what it should have.
+    const t = new Date(Number.isFinite(l.at) ? l.at : NaN);
+    const kind = l.kind === 'tool' || l.kind === 'pass' ? l.kind : 'say';
     return {
-      time: `${two(t.getHours())}:${two(t.getMinutes())}`,
+      time: Number.isNaN(t.getTime()) ? '' : `${two(t.getHours())}:${two(t.getMinutes())}`,
       role: clean(String(l.role)),
       color: rgb(ROLE_TONE[l.role] ?? 'cream'),
       model: clean(l.model ?? ''),
-      kind: l.kind,
-      text: l.kind === 'say' ? cleanLines(String(l.text)) : clean(String(l.text)),
+      kind,
+      text: kind === 'say' ? cleanLines(String(l.text)) : clean(String(l.text)),
     };
   });
 }

@@ -1,10 +1,11 @@
 // The page: tabs, keys and the sidebar, wired to the bridge.
 import type { ITerminalOptions } from '@xterm/xterm';
 import type { TerminalApi } from './api';
-import { bindingFor, label, type Action } from './keymap';
+import { h } from './dom';
+import { bindingFor, label, sendLabel, type Action } from './keymap';
 import { clampFont, clampSidebar } from './layout';
-import { TabList, type Tab } from './tabs';
-import { createRoomPane, h, renderSidebar, type RoomPane } from './ui-crew';
+import { TabList, tabLabel } from './tabs';
+import { createRoomPane, renderSidebar, type RoomPane } from './ui-crew';
 import { createTerm, type TermView } from './ui-term';
 
 declare global {
@@ -65,30 +66,38 @@ async function main(): Promise<void> {
     for (const row of byId('crew').querySelectorAll<HTMLElement>('.row')) row.classList.toggle('current', row.dataset.room === tab?.room && (row.dataset.kind === 'chef') === (tab?.kind === 'chef'));
   };
 
-  const tabName = (tab: Tab) => (tab.kind === 'chef' && tab.title !== tab.room ? `${tab.room} · ${tab.title}` : tab.title);
-
   // Only the words change: Claude animates its title, and a tab rebuilt under the pointer loses the click.
   const renderTitle = (id: number) => {
     const tab = tabs.get(id);
     const el = tabsEl.querySelector<HTMLElement>(`[data-tab="${id}"]`);
     if (!tab || !el) return;
-    el.title = tabName(tab);
-    el.firstElementChild!.textContent = tabName(tab);
+    el.title = tabLabel(tab);
+    el.firstElementChild!.textContent = tabLabel(tab);
+    el.lastElementChild!.setAttribute('aria-label', `Close ${tabLabel(tab)}`);
   };
 
   const renderTabs = () => {
     tabsEl.replaceChildren(
       ...tabs.tabs.map((tab) => {
-        const name = tabName(tab);
-        const close = h('button', '', '×');
+        const name = tabLabel(tab);
+        const close = h('button', 'close', '×');
         close.type = 'button';
         close.title = `Close tab (${label(platform, 'closeTab')})`;
+        close.setAttribute('aria-label', `Close ${name}`);
         close.addEventListener('click', (e) => {
           e.stopPropagation();
           closeTab(tab.id);
         });
-        const el = h('div', `tab ${tab.kind}${tab.id === tabs.active ? ' current' : ''}`, h('span', '', name), close);
+        const el = h('div', `tab ${tab.kind}${tab.id === tabs.active ? ' current' : ''}`, h('span', 'label', name), close);
         el.setAttribute('role', 'tab');
+        el.setAttribute('aria-selected', String(tab.id === tabs.active));
+        el.tabIndex = 0;
+        el.addEventListener('keydown', (e) => {
+          // Not the keys meant for the close button inside.
+          if (e.target !== el || (e.key !== 'Enter' && e.key !== ' ')) return;
+          e.preventDefault();
+          activate(tab.id);
+        });
         el.dataset.tab = String(tab.id);
         el.title = name;
         el.addEventListener('click', () => activate(tab.id));
@@ -191,7 +200,7 @@ async function main(): Promise<void> {
     const open = tabs.findRoom('room', room);
     if (open) return activate(open.id);
     const tab = tabs.add('room', room, room);
-    const pane = createRoomPane(viewsEl, { answer: (text) => api.answer(room, text), relink: () => api.relink(room), archive: () => api.archive(room) });
+    const pane = createRoomPane(viewsEl, { answer: (text) => api.answer(room, text), relink: () => api.relink(room), archive: () => api.archive(room) }, { sendKey: sendLabel(platform), openLink: api.openLink });
     views.set(tab.id, { room: pane });
     activate(tab.id);
     const view = await api.openRoom(room);
@@ -229,6 +238,7 @@ async function main(): Promise<void> {
         else say(`${chef.room} is open in another terminal, or was not opened with “new chef”.`);
       },
       commis: (room) => void openRoom(room),
+      redrawn: markRows,
     });
     byId('badge').textContent = String(model.badge);
     byId('badge').hidden = model.badge === 0;

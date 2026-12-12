@@ -15,8 +15,11 @@ export function cleanTitle(s: string): string {
     .replace(/\s+/g, ' ')
     .replace(/[\x00-\x1f\x7f-\x9f‪-‮⁦-⁩]/g, '')
     .trim()
-    .slice(0, 60);
+    .slice(0, 200);
 }
+
+// What the tab says: a chef's title is told apart by its room.
+export const tabLabel = (tab: Tab): string => (tab.kind === 'chef' && tab.title !== tab.room ? `${tab.room} · ${tab.title}` : tab.title);
 
 export class TabList {
   readonly tabs: Tab[] = [];

@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readTalk, verdict, withoutHeldBack } from '../src/brigade.js';
+import { readTalk, say, talkFile, verdict, withoutHeldBack } from '../src/brigade.js';
 import { openChef } from '../src/chef.js';
 import { answer, archive, crewTree, spawnCommis } from '../src/crew.js';
 import { readRoom, updateRoom } from '../src/rooms.js';
@@ -162,6 +162,20 @@ test('the tree shows the model of the station a brigade is at', () => {
     assert.equal(at(named.room), 'haiku');
     assert.equal(at(spawnCommis({ chef: 'app', name: 'solo', brief: 'task', cwd: s.repo }, s.env, noStart).room), undefined);
     assert.match(s.cli('crew').out, /app-named .* haiku /);
+  } finally {
+    s.done();
+  }
+});
+
+test('a line of the talk that is JSON but not an object is skipped', () => {
+  const s = sandbox();
+  try {
+    say('r', { role: 'passe', kind: 'say', text: 'one' }, s.env);
+    appendFileSync(talkFile('r', s.env), 'null\n[]\n3\n');
+    say('r', { role: 'passe', kind: 'say', text: 'two' }, s.env);
+    const talk = readTalk('r', s.env);
+    assert.deepEqual(talk.lines.map((l) => l.text), ['one', 'two']);
+    assert.equal(talk.next, statSync(talkFile('r', s.env)).size);
   } finally {
     s.done();
   }
