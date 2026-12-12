@@ -16,7 +16,7 @@ const room = (s: Sandbox, name: string) => readRoom(name, s.env)!;
 
 function setup(coolMinutes = 0): Sandbox {
   const s = sandbox();
-  s.config({ crew: { coolMinutes } });
+  s.config({ crew: { coolMinutes, retries: 0 } });
   openChef('app', s.env);
   return s;
 }
@@ -136,7 +136,7 @@ test('an API error leaves it failed, with the reason', async () => {
   try {
     const r = spawn(s, 'x', '[fake:overloaded]');
     await supervise(r.room, s.env);
-    assert.equal(room(s, r.room).failure?.kind, 'error');
+    assert.equal(room(s, r.room).failure?.kind, 'server');
     const [group] = diagnose(crewTree(s.env));
     assert.equal(group!.findings[0]!.fix, 'maitre-cli crew relink app-x');
   } finally {

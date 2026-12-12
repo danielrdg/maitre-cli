@@ -5,11 +5,12 @@ import { parse, Usage } from './args.js';
 import { readTalk, type Line } from './brigade.js';
 import { chefName, openChef, runChef } from './chef.js';
 import { loadConfig } from './config.js';
-import { adopt, answer, archive, ask, crewTree, logFile, relink, report, spawnCommis } from './crew.js';
+import { canRunTests } from './checks.js';
+import { adopt, answer, archive, ask, crewTree, logFile, news, relink, report, spawnCommis } from './crew.js';
 import { isOpen, listRooms, readRoom } from './rooms.js';
 import { supervise } from './supervisor.js';
 import { clean, lookOf, painter, type Paint, type Tone } from './theme.js';
-import { renderCrew, renderDoctor, statusLine } from './view.js';
+import { money, renderCrew, renderDoctor, statusLine } from './view.js';
 import { addWord, removeWord, vocabulary } from './vocab.js';
 import { watch } from './watch.js';
 
@@ -27,6 +28,7 @@ export const USAGE = `maitre-cli: Claude Code agents as a crew
   maitre-cli crew adopt <room> --into <chef>             give an orphan a new chef
   maitre-cli crew archive <room> [--discard]             remove it (--discard drops pending work)
   maitre-cli crew doctor                                 ghosts, orphans and failures, with the fix
+  maitre-cli crew news                                   what the crew reported or asked since last told
   maitre-cli account list | status                       accounts, in failover order
   maitre-cli account add <name> [--current | --dir <path>]
   maitre-cli account login <name>                        sign in to that account
@@ -103,8 +105,14 @@ async function crew(argv: string[], env: NodeJS.ProcessEnv): Promise<number> {
       if (!brief) throw new Usage('the brief is empty');
       const chef = v.chef ?? env.MAITRE_CLI_ROOM;
       if (!chef) throw new Error('no chef: run this inside maitre-cli claude, or pass --chef <room>');
-      const r = spawnCommis({ chef, name: positionals[0]!, brief, cwd: process.cwd(), ...(v.repo ? { repo: v.repo } : {}), ...(v.model ? { model: v.model } : {}), ...(v.account ? { account: v.account } : {}), brigade: !v.solo && loadConfig(env).crew.brigade.enabled }, env);
-      print(`started ${r.room} (commis of ${r.parent}) on branch ${r.branch}${r.account ? `, account ${r.account}` : ''}`, `worktree: ${r.worktree}`, ...(r.brigade ? [`a brigade works on it; follow the talk: maitre-cli crew talk ${r.room}`] : []));
+      const { crew: conf } = loadConfig(env);
+      const r = spawnCommis({ chef, name: positionals[0]!, brief, cwd: process.cwd(), ...(v.repo ? { repo: v.repo } : {}), ...(v.model ? { model: v.model } : {}), ...(v.account ? { account: v.account } : {}), brigade: !v.solo && conf.brigade.enabled }, env);
+      const tests = r.tools
+        ? [`it may run the tests: ${r.tools.map((t) => t.slice(5, -3)).join(', ')}`]
+        : canRunTests(conf.allowedTools)
+          ? []
+          : [`it cannot run tests${r.brigade ? ', so the pass can only read the diff' : ''}: no test command was found; add a rule such as "Bash(npm test:*)" to crew.allowedTools`];
+      print(`started ${r.room} (commis of ${r.parent}) on branch ${r.branch}${r.account ? `, account ${r.account}` : ''}`, `worktree: ${r.worktree}`, ...tests, ...(r.brigade ? [`a brigade works on it; follow the talk: maitre-cli crew talk ${r.room}`] : []));
       return 0;
     }
     case 'talk': {
@@ -118,6 +126,16 @@ async function crew(argv: string[], env: NodeJS.ProcessEnv): Promise<number> {
       if (!text) throw new Usage(`crew ${sub} needs a text`);
       const r = (sub === 'report' ? report : ask)(here(env), text, env);
       print(sub === 'report' ? `reported to ${r.parent}` : `question recorded for ${r.parent}; end your turn now and the answer will arrive as your next message`);
+      return 0;
+    }
+    case 'news': {
+      // Run by a hook of the chef session, which must never fail or stall because of it.
+      try {
+        const lines = env.MAITRE_CLI_ROOM ? news(env.MAITRE_CLI_ROOM, env) : [];
+        if (lines.length > 0) print('maitre-cli crew news, since your last message:', ...lines.map((l) => `- ${l}`));
+      } catch {
+        // Nothing to say.
+      }
       return 0;
     }
     case 'answer': {
@@ -137,6 +155,12 @@ async function crew(argv: string[], env: NodeJS.ProcessEnv): Promise<number> {
         paint.bold(r.room) + paint.dim(`  ${r.parent ? `commis of ${r.parent}` : 'chef'}${r.archivedAt ? ', archived' : ''}`),
         ...(r.worktree ? [`worktree: ${r.worktree}`, `branch:   ${r.branch}`, `log:      ${logFile(r.room, env)}`] : []),
         ...(r.account ? [`account:  ${r.account}`] : []),
+        ...(r.spend
+          ? [
+              `cost:     ${money(r.spend.usd)} at API prices, ${r.spend.turns} turn${r.spend.turns === 1 ? '' : 's'}, ${r.spend.in} tokens in, ${r.spend.out} out`,
+              ...Object.entries(r.spend.by).map(([who, s]) => `          ${clean(who).padEnd(10)} ${money(s.usd).padStart(7)}  ${s.turns} turn${s.turns === 1 ? '' : 's'}`),
+            ]
+          : []),
         ...block('question', r.question),
         ...block('report', r.report?.text),
         ...block('error', r.failure?.text),

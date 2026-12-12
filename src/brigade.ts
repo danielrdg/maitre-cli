@@ -17,6 +17,9 @@ export interface Brigade {
   round: number;
   plan?: string;
   critiqued?: boolean;
+  // The cases the pass wrote before the code existed. Kept here so that a pass that starts over, on another
+  // account, still has them. Only ever sent to the pass.
+  heldBack?: string;
   // One conversation per role, resumed when the work comes back to it.
   sessions: Partial<Record<Role, string>>;
 }
@@ -50,6 +53,10 @@ const MAX_PLAN = 20_000;
 
 // The cases the pass will taste the work with stay with the pass.
 export const withoutHeldBack = (said: string): string => said.replace(/^\W*HELD BACK\b[^]*$/im, '').trim();
+export const heldBackOf = (said: string): string | undefined =>
+  /^\W*HELD BACK\b.*\n([^]*)$/im.exec(said)?.[1]?.replace(/^\W*VERDICT:.*$/gim, '').trim().slice(0, MAX_PLAN) || undefined;
+// For a pass with no conversation to resume.
+export const remind = (b: Brigade | undefined): string => (b?.heldBack ? `Your held-back cases, written before any code existed:\n${b.heldBack}\n\n` : '');
 
 export interface Step {
   // What the talk shows for the hand-over.
@@ -69,19 +76,24 @@ export function advance(r: Room, said: string, o: { rounds: number; planReview: 
   const cook = (plan: string, how: string) => ({ note: `sous-chef → cuisinier: ${how}`, patch: to('cook', `${r.brief}\n\nThe plan, from the sous-chef:\n${plan}`, { plan }) });
 
   if (b.stage === 'plan') {
-    const plan = said.slice(0, MAX_PLAN);
+    const plan = said.length > MAX_PLAN ? `${said.slice(0, MAX_PLAN)}\n\n[The plan was cut here: it is longer than ${MAX_PLAN} characters.]` : said;
     if (b.critiqued) return cook(plan, 'the revised plan');
     if (!o.planReview) return cook(plan, 'the plan');
     return { note: 'sous-chef → passe: a plan to challenge', patch: to('critique', `${r.brief}\n\nThe sous-chef's plan follows. No code has been written yet. Challenge it.\n\n${plan}`, { plan }) };
   }
   if (b.stage === 'critique') {
     const v = verdict(said);
-    if (v.approved) return { ...cook(b.plan ?? '', 'the plan'), note: 'passe → cuisinier: plan approved' };
-    return { note: 'passe → sous-chef: objections to the plan', patch: to('plan', `The pass objected to your plan:\n\n${withoutHeldBack(v.notes)}\n\nReply with the complete revised plan.`, { critiqued: true }) };
+    const heldBack = heldBackOf(said);
+    const kept = heldBack ? { heldBack } : {};
+    if (v.approved) {
+      const step = cook(b.plan ?? '', 'the plan');
+      return { note: 'passe → cuisinier: plan approved', patch: { ...step.patch, brigade: { ...step.patch.brigade!, ...kept } } };
+    }
+    return { note: 'passe → sous-chef: objections to the plan', patch: to('plan', `The pass objected to your plan:\n\n${withoutHeldBack(v.notes)}\n\nReply with the complete revised plan.`, { critiqued: true, ...kept }) };
   }
   if (b.stage === 'cook') {
     // A pass that has not seen the task yet needs it; one resumed from the critique or an earlier round does not.
-    const context = b.sessions.passe ? '' : `${r.brief}\n\nThe plan it followed:\n${b.plan ?? '(none)'}\n\n`;
+    const context = b.sessions.passe ? '' : `${r.brief}\n\nThe plan it followed:\n${b.plan ?? '(none)'}\n\n${remind(b)}`;
     const diff = r.base ? `git diff ${r.base}...HEAD` : 'git diff';
     return { note: `cuisinier → passe: ready for review${b.round > 0 ? ` (round ${b.round + 1})` : ''}`, patch: to('review', `${context}The cuisinier says the work is ready:\n\n${said}\n\nReview what is in this worktree now (${diff}, git status).`) };
   }

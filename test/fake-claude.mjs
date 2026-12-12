@@ -46,6 +46,8 @@ const before = (re) => (read(process.env.FAKE_CLAUDE_LOG ?? '') ?? '').split('\n
 // A resumed station gets a short prompt, so the scenario is read from the room's first one too.
 const first = (read(process.env.FAKE_CLAUDE_LOG ?? '') ?? '').split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((c) => c.room === process.env.MAITRE_CLI_ROOM && c.prompt)?.prompt ?? '';
 const mode = accountMode ?? /\[fake:([a-z-]+)\]/.exec(prompt)?.[1] ?? /\[fake:([a-z-]+)\]/.exec(first)?.[1] ?? 'ok';
+// How many turns this room has already had, to play "fail once".
+const earlier = (read(process.env.FAKE_CLAUDE_LOG ?? '') ?? '').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.room === process.env.MAITRE_CLI_ROOM && c.prompt).length;
 const reviews = before(/work is ready/);
 const critiques = before(/Challenge it/);
 record({ prompt });
@@ -75,7 +77,7 @@ if (role === 'passe') {
 }
 
 const errors = ['usage-limit', 'billing', 'auth', 'throttled', 'overloaded'];
-const fixture = errors.includes(mode) ? mode : 'ok';
+const fixture = errors.includes(mode) ? mode : mode === 'throttled-once' && earlier === 0 ? 'throttled' : 'ok';
 for (const line of readFileSync(join(here, 'fixtures', `${fixture}.jsonl`), 'utf8').trim().split('\n')) {
   const e = JSON.parse(line);
   e.session_id = sessionId;
@@ -83,6 +85,8 @@ for (const line of readFileSync(join(here, 'fixtures', `${fixture}.jsonl`), 'utf
   if (info) info.resetsAt = Math.floor(Date.now() / 1000) + 3600;
   if (speech && fixture === 'ok' && e.type === 'assistant') e.message.content[0].text = speech;
   if (speech && fixture === 'ok' && e.type === 'result') e.result = speech;
+  // Not in the captured fixture, which was trimmed: every turn costs a quarter.
+  if (e.type === 'result' && fixture === 'ok') Object.assign(e, { total_cost_usd: 0.25, usage: { input_tokens: 100, output_tokens: 20 } });
   process.stdout.write(JSON.stringify(e) + '\n');
 }
 process.exitCode = fixture === 'ok' ? 0 : 1;

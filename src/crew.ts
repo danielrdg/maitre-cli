@@ -5,7 +5,8 @@ import { closeSync, mkdirSync, openSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describeMark, getAccount, marks, pickAccount, priority } from './accounts.js';
-import { roleOf } from './brigade.js';
+import { remind, roleOf } from './brigade.js';
+import { testRules } from './checks.js';
 import { loadConfig } from './config.js';
 import { ghPrCheck, git, mustGit, pendingWork, type PrCheck } from './git.js';
 import { pickRepo } from './repos.js';
@@ -17,6 +18,8 @@ import { clean } from './theme.js';
 export const BEAT_MS = 5_000;
 const STALE_MS = 60_000;
 export const MAX_TEXT = 4_000;
+// The activity of a commis that waits for one of the crew.maxActive places.
+export const QUEUED = 'queued';
 
 export const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'maitre-cli.js');
 
@@ -61,6 +64,7 @@ export function classify(rec: Room, o: { now: number; coolMs: number; parentOpen
     return { state: 'reported', detail: 'reported', archiveAt };
   }
   if (rec.phase === 'napping') return { state: 'napping', detail: `napping: ${rec.napReason}` };
+  if (rec.phase === 'starting' && rec.activity === QUEUED) return { state: 'starting', detail: 'queued: waits for a free place' };
   if (rec.phase === 'working') {
     const doing = [rec.brigade ? roleOf(rec.brigade.stage) : undefined, rec.activity].filter(Boolean).join(` ${'\u00b7'} `);
     return { state: 'working', detail: doing ? `working (${clean(doing)})` : 'working' };
@@ -80,6 +84,46 @@ export function crewTree(env: NodeJS.ProcessEnv = process.env, now: number = Dat
 }
 
 export const needsYou = (n: Node): boolean => n.state === 'blocked' || n.state === 'failed';
+
+// How many commis that started before this one are running Claude or waiting to. A commis runs when that
+// is under crew.maxActive, so the oldest always can and no two decide differently.
+export function ahead(room: Room, env: NodeJS.ProcessEnv = process.env, now: number = Date.now()): number {
+  const before = (r: Room) => r.createdAt < room.createdAt || (r.createdAt === room.createdAt && r.room < room.room);
+  return listRooms(env).filter((r) => r.room !== room.room && isOpen(r) && r.parent !== undefined && (r.phase === 'working' || r.phase === 'starting') && supervised(r, now) && before(r)).length;
+}
+
+// ---- news -----------------------------------------------------------------------------------------------
+
+// What a commis has for its chef right now, and a key that changes when that does.
+function newsOf(r: Room, self: string): { key: string; line: string } | undefined {
+  const short = (s: string) => {
+    const t = clean(s);
+    return t.length > 400 ? `${t.slice(0, 400)}…` : t;
+  };
+  if (r.archivedAt === undefined && r.phase === 'asking' && r.question !== undefined)
+    return { key: `ask:${r.question}`, line: `${r.room} asks: ${short(r.question)}\n  reply with: ${self} crew answer ${r.room} "<reply>"` };
+  if (r.archivedAt === undefined && r.phase === 'failed' && r.failure)
+    return { key: `fail:${r.failure.kind}:${r.failure.text}`, line: `${r.room} failed (${r.failure.kind}): ${short(r.failure.text)}\n  see: ${self} crew doctor` };
+  if (r.report && (r.archivedAt !== undefined || r.phase === 'reported' || r.phase === 'napping'))
+    return { key: `report:${r.report.at}`, line: `${r.room} reported: ${short(r.report.text)}\n  in full: ${self} crew show ${r.room}` };
+  return undefined;
+}
+
+// What the crew of a chef reported, asked or failed at since the chef was last told. Telling is remembered,
+// so each thing is said once. A commis archived meanwhile still counts; one from before this chef opened does not.
+export function news(chef: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  const me = openRoom(chef, env);
+  const lines: string[] = [];
+  for (const r of listRooms(env)) {
+    if (r.parent !== chef) continue;
+    if (r.archivedAt !== undefined && (r.report?.at ?? 0) < me.createdAt) continue;
+    const n = newsOf(r, selfCommand(env));
+    if (!n || n.key === r.told) continue;
+    lines.push(n.line);
+    updateRoom(r.room, () => ({ told: n.key }), env);
+  }
+  return lines;
+}
 
 // ---- commands -------------------------------------------------------------------------------------------
 
@@ -145,6 +189,7 @@ export function spawnCommis(o: SpawnOpts, env: NodeJS.ProcessEnv = process.env, 
   const worktree = join(dirs(env).state, 'worktrees', room);
   const brief = commisBrief({ room, parent: chef.room, branch }, o.brief, selfCommand(env), o.brigade);
   const model = o.model ?? config.crew.model;
+  const tools = config.crew.detectTests ? testRules(top.out) : [];
   const rec: Room = {
     room,
     parent: chef.room,
@@ -159,6 +204,7 @@ export function spawnCommis(o: SpawnOpts, env: NodeJS.ProcessEnv = process.env, 
     phase: 'starting',
     ...(model !== undefined ? { model } : {}),
     ...(account !== undefined ? { account } : {}),
+    ...(tools.length > 0 ? { tools } : {}),
     ...(o.brigade ? { brigade: { stage: 'plan' as const, round: 0, sessions: {} } } : {}),
   };
   mkdirSync(dirname(worktree), { recursive: true });
@@ -214,7 +260,7 @@ export function answer(room: string, text: string, env: NodeJS.ProcessEnv = proc
   const sessionId = follow ? r.brigade!.sessions.cuisinier : r.sessionId;
   const prompt = sessionId ? text : `${r.brief}\n\nFrom the user: ${text}`;
   const brigade = follow ? { brigade: { ...r.brigade!, stage: 'cook' as const, round: 0 } } : {};
-  updateRoom(room, () => ({ prompt, sessionId, ...brigade, phase: 'starting', question: undefined, report: undefined, failure: undefined, napReason: undefined, supervisor: undefined }), env);
+  updateRoom(room, () => ({ prompt, sessionId, ...brigade, phase: 'starting', question: undefined, report: undefined, failure: undefined, napReason: undefined, supervisor: undefined, retries: undefined, activity: undefined }), env);
   start(room, env);
 }
 
@@ -224,7 +270,9 @@ export function movedPrompt(r: Room): string {
   const task = r.brief ?? '';
   const last = r.prompt && r.prompt !== task ? (r.prompt.startsWith(task) ? r.prompt.slice(task.length) : r.prompt).trim() : '';
   const plan = r.brigade?.plan && !last.includes(r.brigade.plan) ? `\n\nThe plan:\n${r.brigade.plan}` : '';
-  return `${task}${plan}\n\nAn earlier session already worked on this task in this worktree. Check git status and git log, then continue.${last ? `\n\nThe last message it was given:\n${last}` : ''}`;
+  // The pass that starts over has lost the cases it wrote; nobody else is given them.
+  const cases = r.brigade && roleOf(r.brigade.stage) === 'passe' ? remind(r.brigade).trimEnd() : '';
+  return `${task}${plan}\n\nAn earlier session already worked on this task in this worktree. Check git status and git log, then continue.${last ? `\n\nThe last message it was given:\n${last}` : ''}${cases ? `\n\n${cases}` : ''}`;
 }
 
 // Brings back a commis whose supervisor died or whose turn failed. It stays on its account unless the user
@@ -253,7 +301,7 @@ export function relink(room: string, o: { account?: string } = {}, env: NodeJS.P
     () => ({
       supervisor: undefined,
       claudePid: undefined,
-      ...(done ? {} : { prompt, phase: 'starting', failure: undefined, question: undefined, report: undefined, napReason: undefined }),
+      ...(done ? {} : { prompt, phase: 'starting', failure: undefined, question: undefined, report: undefined, napReason: undefined, retries: undefined, activity: undefined }),
       ...(moving ? { account: o.account, sessionId: undefined, ...(r.brigade ? { brigade: { ...r.brigade, sessions: {} } } : {}) } : {}),
     }),
     env,

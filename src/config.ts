@@ -23,10 +23,21 @@ export interface Config {
     permissionMode: string;
     allowedTools: string[];
     model?: string;
+    // Let a commis run the test command its repository declares.
+    detectTests: boolean;
+    // How many commis run Claude at the same time; the rest wait their turn. 0 is no limit.
+    maxActive: number;
+    // A turn that prints nothing for this long is stopped. 0 never stops one.
+    idleMinutes: number;
+    // How often a turn is started again after a 429, a server error or a stall, and the first wait; it doubles.
+    retries: number;
+    retrySeconds: number;
     // rounds: how many reviews before the work is reported as not approved.
     brigade: { enabled: boolean; rounds: number; planReview: boolean; roles: Record<(typeof ROLES)[number], { model: string; effort?: string }> };
   };
   statusLine: boolean;
+  // Tell the chef session what its crew reported or asked since its last message.
+  news: boolean;
 }
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -38,6 +49,11 @@ export const DEFAULTS: Config = {
     coolMinutes: 10,
     permissionMode: 'acceptEdits',
     allowedTools: ['Bash(git add:*)', 'Bash(git commit:*)'],
+    detectTests: true,
+    maxActive: 4,
+    idleMinutes: 20,
+    retries: 3,
+    retrySeconds: 30,
     brigade: {
       enabled: true,
       rounds: 3,
@@ -46,6 +62,7 @@ export const DEFAULTS: Config = {
     },
   },
   statusLine: true,
+  news: true,
 };
 
 export const configFile = (env: NodeJS.ProcessEnv = process.env): string => join(dirs(env).config, 'config.json');
@@ -68,6 +85,12 @@ export function parseConfig(raw: unknown): { config: Config; warnings: string[] 
     take<string>(crew.permissionMode, (v) => PERMISSION_MODES.includes(v as string), 'crew.permissionMode', (v) => (config.crew.permissionMode = v));
     take<string[]>(crew.allowedTools, (v) => Array.isArray(v) && v.every((t) => typeof t === 'string' && !t.startsWith('-')), 'crew.allowedTools', (v) => (config.crew.allowedTools = v));
     take<string>(crew.model, model, 'crew.model', (v) => (config.crew.model = v));
+    take<boolean>(crew.detectTests, (v) => typeof v === 'boolean', 'crew.detectTests', (v) => (config.crew.detectTests = v));
+    const count = (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 100;
+    take<number>(crew.maxActive, count, 'crew.maxActive', (v) => (config.crew.maxActive = v));
+    take<number>(crew.retries, count, 'crew.retries', (v) => (config.crew.retries = v));
+    take<number>(crew.idleMinutes, (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0, 'crew.idleMinutes', (v) => (config.crew.idleMinutes = v));
+    take<number>(crew.retrySeconds, (v) => typeof v === 'number' && Number.isFinite(v) && v > 0, 'crew.retrySeconds', (v) => (config.crew.retrySeconds = v));
     take<Record<string, unknown>>(crew.brigade, isObject, 'crew.brigade', (b) => {
       const to = config.crew.brigade;
       take<boolean>(b.enabled, (v) => typeof v === 'boolean', 'crew.brigade.enabled', (v) => (to.enabled = v));
@@ -101,6 +124,7 @@ export function parseConfig(raw: unknown): { config: Config; warnings: string[] 
     take<number>(f.retryMinutes, (v) => typeof v === 'number' && Number.isFinite(v) && v > 0, 'failover.retryMinutes', (v) => (config.failover.retryMinutes = v));
   });
   take<boolean>(raw.statusLine, (v) => typeof v === 'boolean', 'statusLine', (v) => (config.statusLine = v));
+  take<boolean>(raw.news, (v) => typeof v === 'boolean', 'news', (v) => (config.news = v));
   return { config, warnings };
 }
 

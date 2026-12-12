@@ -52,6 +52,7 @@ const guide = (self: string, room: string, repos: string[], words: [string, stri
     `  ${self} crew show <room> (a report or a question in full)`,
     `  ${self} crew answer <room> "<reply>"`,
     'A commis sees only its brief and the committed state of the repository. Bring their questions to the user.',
+    'When a commis reports, asks or fails, a note headed "maitre-cli crew news" arrives with the user\'s next message. Tell the user what it says.',
     `Each commis is a brigade: a planner, a cook and a reviewer in turns, on different models, until the reviewer approves. Add --solo for a trivial task, to use a single session. ${self} crew talk <room> --no-follow shows what they said to each other.`,
     ...(repos.length > 0
       ? [
@@ -71,8 +72,12 @@ export function chefArgs(room: string, args: string[], env: NodeJS.ProcessEnv, c
   // Passed on the command line so the user's own settings files stay untouched.
   const extra: string[] = [];
   if (!has('--settings')) {
-    const statusLine = loadConfig(env).statusLine ? { statusLine: { type: 'command', command: `${self} statusline` } } : {};
-    extra.push('--settings', JSON.stringify({ ...statusLine, permissions: { allow: [`Bash(${self} vocab add:*)`] } }));
+    const config = loadConfig(env);
+    const statusLine = config.statusLine ? { statusLine: { type: 'command', command: `${self} statusline` } } : {};
+    // What this prints is added to the user's next message, so the chef hears of a report or a question
+    // without anybody running crew.
+    const news = config.news ? { hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: `${self} crew news`, timeout: 10 }] }] } } : {};
+    extra.push('--settings', JSON.stringify({ ...statusLine, ...news, permissions: { allow: [`Bash(${self} vocab add:*)`] } }));
   }
   if (!has('--append-system-prompt')) extra.push('--append-system-prompt', guide(self, room, inRepo(cwd) ? [] : findRepos(cwd), vocabulary(env)));
   return [...extra, ...out];

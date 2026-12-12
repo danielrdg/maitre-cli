@@ -105,7 +105,9 @@ maitre-cli crew talk                   # every open commis
 
 Each role is a markdown file in [`roles/`](roles). A file with the same name in the `roles` folder of the config directory replaces it. Models, effort and rounds are in `crew.brigade` (see Configuration). `crew spawn --solo` uses a single session, and `"enabled": false` makes that the default.
 
-A brigade costs several sessions per task, two of them on the most expensive models.
+A brigade costs several sessions per task, two of them on the most expensive models. `crew show <room>` says what each station cost, and `crew` has a cost column in a terminal 90 columns wide or more. The figures are the ones Claude Code reports, at API prices, also on a subscription.
+
+The held-back cases are also kept in the room's record. A pass that has to start a new conversation, after a move to another account, is given them again. No other station is.
 
 ## The crew
 
@@ -120,6 +122,7 @@ A brigade costs several sessions per task, two of them on the most expensive mod
 | `crew adopt <room> --into <chef>` | Gives an orphan a new chef |
 | `crew archive <room>` | Removes the worktree and keeps the branch. `--discard` drops pending work |
 | `crew doctor` | Ghosts, orphans and failures, each with the command that fixes it. Exits 1 if it finds any |
+| `crew news` | What the crew reported, asked or failed at since the chef was last told. The chef session runs it by itself |
 
 | Mark | ASCII | State |
 |---|---|---|
@@ -133,11 +136,19 @@ A brigade costs several sessions per task, two of them on the most expensive mod
 
 **Reports.** A commis runs `maitre-cli crew report "…"` when it is done. If it forgets, its last message becomes the report.
 
-**Questions.** Nobody can answer a prompt inside a headless session. A commis that needs a decision runs `maitre-cli crew ask "…"` and ends its turn; `crew answer` resumes the same session with your reply. The chef session is not interrupted: look at the status line or `crew`.
+**Questions.** Nobody can answer a prompt inside a headless session. A commis that needs a decision runs `maitre-cli crew ask "…"` and ends its turn; `crew answer` resumes the same session with your reply.
+
+**News.** The chef session is not interrupted while you type or while it works. With your next message it receives a note of what its crew reported, asked or failed at since the last one, each thing once, through a `UserPromptSubmit` hook passed with `--settings`. A commis that was archived in the meantime is included. Set `"news": false` to turn it off; the status line and `crew` show the same.
 
 **Archiving.** Ten minutes after its report (`crew.coolMinutes`), a commis is archived. It stays open, napping, while it has uncommitted files, commits that are neither pushed nor merged into the branch it started from, or an open pull request. If `gh` cannot say whether a pushed branch has a pull request, it stays open too. A chef cannot be archived while it has commis, and a commis cannot start commis.
 
-**Permissions.** A commis runs with `--permission-mode acceptEdits` and nobody to approve anything else: it can edit files, `git add`, `git commit`, report and ask. Everything else that would prompt is denied. To let it run your tests, add the rule to `crew.allowedTools`.
+**Permissions.** A commis runs with `--permission-mode acceptEdits` and nobody to approve anything else: it can edit files, `git add`, `git commit`, report and ask. Everything else that would prompt is denied.
+
+**Tests.** The pass is told to run the tests, so a commis may also run the test command its repository declares: `npm test` (or `pnpm`, `yarn`, `bun`) when `package.json` has a `test` script, `cargo test`, `go test`, `pytest`, `./gradlew test`, `mvn test` and `make test`, each when its file is there. `crew spawn` says which ones it found. That command runs code from the repository, which the commis can edit, so it is no longer limited to editing files: set `"detectTests": false` in `crew` if you do not want that. With no test command found and no rule of your own in `crew.allowedTools`, `crew spawn` warns that the pass can only read the diff.
+
+**Places.** At most `crew.maxActive` commis (4) run Claude at the same time, over all chefs. The others wait, oldest first, and show as `queued`. A commis that asks, fails or reports frees its place. `0` removes the limit.
+
+**Errors that pass.** A turn that ends in a 429, a server error (5xx, overloaded) or a stall is started again in the same session, up to `crew.retries` times (3), after `crew.retrySeconds` (30), then twice that, and so on. A stall is a Claude that printed nothing for `crew.idleMinutes` (20): it is stopped. `0` never stops one. After the last try the commis is failed, as before.
 
 ## Accounts and failover
 
@@ -156,7 +167,7 @@ MCP servers are the exception. When Claude starts on another account, `maitre-cl
 
 New work goes to the active account (`account use <name>`), then down the list. When a commis hits a usage limit or an empty credit balance, that account is set aside until the reset time Claude reports, or for `failover.retryMinutes` when there is none. Then it is first in line again. The commis that hit it moves to the next free account by itself and carries on in the same worktree. `account reset <name>` clears it by hand. If every account is out, `crew spawn` fails and says why.
 
-Other errors never switch accounts: a plain 429, an overloaded server or an expired login leave the commis failed on the account it had.
+Other errors never switch accounts: a plain 429 and an overloaded server are tried again on the account the commis had, and an expired login leaves it failed there.
 
 Claude Code cannot resume a conversation from another config directory, so a commis that moves starts a new session: it gets its task again and reads what is already in the worktree. You can move one by hand with `crew relink <room> --account <name>`. With `"failover": { "enabled": false }`, nothing moves by itself.
 
@@ -188,7 +199,12 @@ Set `"statusLine": false` to keep your own. maitre-cli never edits your Claude s
   "crew": {
     "coolMinutes": 10,
     "permissionMode": "acceptEdits",
-    "allowedTools": ["Bash(git add:*)", "Bash(git commit:*)", "Bash(npm test:*)"],
+    "allowedTools": ["Bash(git add:*)", "Bash(git commit:*)"],
+    "detectTests": true,
+    "maxActive": 4,
+    "idleMinutes": 20,
+    "retries": 3,
+    "retrySeconds": 30,
     "brigade": {
       "enabled": true,
       "rounds": 3,
@@ -201,7 +217,8 @@ Set `"statusLine": false` to keep your own. maitre-cli never edits your Claude s
       }
     }
   },
-  "statusLine": true
+  "statusLine": true,
+  "news": true
 }
 ```
 
@@ -226,7 +243,17 @@ Checked with the real Claude Code 2.1.341 and a real claude.ai login on Linux, o
 
 - a brigade from start to report on a small task (add a discount option to a function, with tests): `opus` planned, `fable` approved the plan and wrote its held-back cases, `sonnet` did the work, and `fable` ran those cases and the tests before approving. It took three minutes. `crew talk` showed it as it happened.
 
+Checked with the real Claude Code 2.1.346 and a real claude.ai login on Linux, once, with `claude -p`:
+
+- that what a `UserPromptSubmit` hook passed with `--settings` prints reaches the model with the prompt;
+- that the `result` line carries `total_cost_usd` and `usage`.
+
 Not verified:
+
+- the news hook inside an interactive chef session;
+- a real 429 or overloaded answer being tried again, and whether the session of a turn that failed on its first request can be resumed. Both are covered only by the stand-in;
+- a real stall, and whether stopping Claude also stops a command it was running;
+- the test rules being enough for the real pass to run a project's tests;
 
 - that a brigade gives better results than a single session. There is no benchmark here, only the one run above;
 - a real run where the pass sends work back, and one where a station asks a question. Both are covered only by the stand-in;
