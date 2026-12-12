@@ -25,6 +25,8 @@ export interface Config {
     model?: string;
     // Let a commis run the test command its repository declares.
     detectTests: boolean;
+    // Let the pass of a brigade start the repository's interpreter (node, python, go run, cargo run) for its own cases.
+    detectRunners: boolean;
     // How many commis run Claude at the same time; the rest wait their turn. 0 is no limit.
     maxActive: number;
     // A turn that prints nothing for this long is stopped. 0 never stops one.
@@ -54,6 +56,7 @@ export const DEFAULTS: Config = {
     permissionMode: 'acceptEdits',
     allowedTools: ['Bash(git add:*)', 'Bash(git commit:*)'],
     detectTests: true,
+    detectRunners: true,
     maxActive: 4,
     idleMinutes: 20,
     retries: 3,
@@ -94,6 +97,7 @@ export function parseConfig(raw: unknown): { config: Config; warnings: string[] 
     take<boolean>(crew.keepBranches, (v) => typeof v === 'boolean', 'crew.keepBranches', (v) => (config.crew.keepBranches = v));
     take<number>(crew.keepDays, (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0, 'crew.keepDays', (v) => (config.crew.keepDays = v));
     take<boolean>(crew.detectTests, (v) => typeof v === 'boolean', 'crew.detectTests', (v) => (config.crew.detectTests = v));
+    take<boolean>(crew.detectRunners, (v) => typeof v === 'boolean', 'crew.detectRunners', (v) => (config.crew.detectRunners = v));
     const count = (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 100;
     take<number>(crew.maxActive, count, 'crew.maxActive', (v) => (config.crew.maxActive = v));
     take<number>(crew.retries, count, 'crew.retries', (v) => (config.crew.retries = v));

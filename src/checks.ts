@@ -35,6 +35,23 @@ export function testCommands(dir: string): string[] {
   return out;
 }
 
+// The programs the pass may start to try a case of its own, such as `node -e "..."`: the interpreter or the
+// run command of what the repository is written in.
+export function runners(dir: string): string[] {
+  const has = (f: string) => existsSync(join(dir, f));
+  const out: string[] = [];
+  if (has('package.json')) out.push(has('bun.lock') || has('bun.lockb') ? 'bun' : 'node');
+  if (has('Cargo.toml')) out.push('cargo run');
+  if (has('go.mod')) out.push('go run');
+  if (['pyproject.toml', 'pytest.ini', 'setup.py', 'requirements.txt'].some(has)) out.push('python', 'python3');
+  return out;
+}
+
+const rules = (commands: string[]): string[] => commands.map((c) => `Bash(${c}:*)`);
+export const runnerRules = (dir: string): string[] => rules(runners(dir));
+// The command a rule made here allows.
+export const commandOf = (rule: string): string => rule.slice(5, -3);
+
 export const testRules = (dir: string): string[] => testCommands(dir).map((c) => `Bash(${c}:*)`);
 
 // Whether any rule lets a commis run something besides git and maitre-cli itself.

@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { advance, heldBackOf, readTalk } from '../src/brigade.js';
-import { canRunTests, testCommands } from '../src/checks.js';
+import { canRunTests, runners, testCommands } from '../src/checks.js';
 import { chefArgs, openChef } from '../src/chef.js';
 import { ahead, crewTree, movedPrompt, news, spawnCommis } from '../src/crew.js';
 import { readRoom, updateRoom, type Room } from '../src/rooms.js';
@@ -63,6 +63,39 @@ test('a commis may run the tests of its repository, unless detectTests is off', 
     s.config({ crew: { coolMinutes: 0, detectTests: false, allowedTools: ['Bash(make check:*)'] } });
     assert.doesNotMatch(s.cli('crew', 'spawn', 'e', '--chef', 'app', '--brief', 'x', '--solo').out, /tests/);
     await until(() => ['app-b', 'app-d', 'app-e'].every((n) => room(s, n).archivedAt !== undefined), 'the commis started by the CLI');
+  } finally {
+    s.done();
+  }
+});
+
+test('only the pass of a brigade may start the interpreter, and it is told so', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'maitre-runners-'));
+  try {
+    assert.deepEqual(runners(dir), []);
+    writeFileSync(join(dir, 'package.json'), '{}');
+    writeFileSync(join(dir, 'go.mod'), 'module x\n');
+    writeFileSync(join(dir, 'requirements.txt'), '');
+    assert.deepEqual(runners(dir), ['node', 'go run', 'python', 'python3']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const s = setup();
+  try {
+    writeFileSync(join(s.repo, 'package.json'), JSON.stringify({ scripts: { test: 'node --test' } }));
+    assert.equal(spawn(s, 'solo', 'x').runners, undefined);
+    const r = spawn(s, 'job', 'task', true);
+    assert.deepEqual(r.runners, ['Bash(node:*)']);
+    await supervise(r.room, s.env);
+    for (const c of s.calls()) {
+      assert.equal(allowed(c.args).includes('Bash(node:*)'), c.role === 'passe', c.role);
+      assert.ok(allowed(c.args).includes('Bash(npm test:*)'));
+      const system = c.args[c.args.indexOf('--append-system-prompt') + 1]!;
+      assert.equal(/you may run: npm test, npm run test, node\./.test(system), c.role === 'passe', c.role);
+    }
+    assert.match(s.cli('crew', 'spawn', 'two', '--chef', 'app', '--brief', 'x').out, /its pass may also run, for its own cases: node/);
+    await until(() => room(s, 'app-two').archivedAt !== undefined, 'the brigade started by the CLI');
+    s.config({ crew: { coolMinutes: 0, detectRunners: false } });
+    assert.equal(spawn(s, 'off', 'task', true).runners, undefined);
   } finally {
     s.done();
   }

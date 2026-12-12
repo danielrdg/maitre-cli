@@ -52,6 +52,8 @@ export interface Room {
   napReason?: string;
   // Rules for the project's own test commands, found when the commis was started.
   tools?: string[];
+  // Rules for the programs its pass may start to try a case of its own. Given to the pass and to no other station.
+  runners?: string[];
   // What its turns have cost so far, in all and for each station ("commis" for a single session).
   spend?: Spend & { by: Record<string, Spend> };
   // How many times in a row a turn was started again after a passing error.
