@@ -32,6 +32,10 @@ export interface Config {
     // How often a turn is started again after a 429, a server error or a stall, and the first wait; it doubles.
     retries: number;
     retrySeconds: number;
+    // Keep the local branch of an archived commis even when its commits are all somewhere else too.
+    keepBranches: boolean;
+    // Records, talk and logs of a room archived longer ago than this are removed. 0 keeps them for ever.
+    keepDays: number;
     // rounds: how many reviews before the work is reported as not approved.
     brigade: { enabled: boolean; rounds: number; planReview: boolean; roles: Record<(typeof ROLES)[number], { model: string; effort?: string }> };
   };
@@ -54,6 +58,8 @@ export const DEFAULTS: Config = {
     idleMinutes: 20,
     retries: 3,
     retrySeconds: 30,
+    keepBranches: false,
+    keepDays: 30,
     brigade: {
       enabled: true,
       rounds: 3,
@@ -85,6 +91,8 @@ export function parseConfig(raw: unknown): { config: Config; warnings: string[] 
     take<string>(crew.permissionMode, (v) => PERMISSION_MODES.includes(v as string), 'crew.permissionMode', (v) => (config.crew.permissionMode = v));
     take<string[]>(crew.allowedTools, (v) => Array.isArray(v) && v.every((t) => typeof t === 'string' && !t.startsWith('-')), 'crew.allowedTools', (v) => (config.crew.allowedTools = v));
     take<string>(crew.model, model, 'crew.model', (v) => (config.crew.model = v));
+    take<boolean>(crew.keepBranches, (v) => typeof v === 'boolean', 'crew.keepBranches', (v) => (config.crew.keepBranches = v));
+    take<number>(crew.keepDays, (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0, 'crew.keepDays', (v) => (config.crew.keepDays = v));
     take<boolean>(crew.detectTests, (v) => typeof v === 'boolean', 'crew.detectTests', (v) => (config.crew.detectTests = v));
     const count = (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 100;
     take<number>(crew.maxActive, count, 'crew.maxActive', (v) => (config.crew.maxActive = v));

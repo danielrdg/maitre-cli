@@ -120,7 +120,8 @@ The held-back cases are also kept in the room's record. A pass that has to start
 | `crew answer <room> "…"` | Answers a question, or gives a finished commis a follow-up |
 | `crew relink <room>` | Restarts a commis that stopped. `--account <name>` moves it to another account |
 | `crew adopt <room> --into <chef>` | Gives an orphan a new chef |
-| `crew archive <room>` | Removes the worktree and keeps the branch. `--discard` drops pending work |
+| `crew archive <room>` | Removes the worktree, and the branch when nothing would be lost with it. `--discard` drops pending work and keeps the branch |
+| `crew prune` | Forgets rooms archived more than `crew.keepDays` days ago. `--days <n>` uses another age |
 | `crew doctor` | Ghosts, orphans and failures, each with the command that fixes it. Exits 1 if it finds any |
 | `crew news` | What the crew reported, asked or failed at since the chef was last told. The chef session runs it by itself |
 
@@ -141,6 +142,8 @@ The held-back cases are also kept in the room's record. A pass that has to start
 **News.** The chef session is not interrupted while you type or while it works. With your next message it receives a note of what its crew reported, asked or failed at since the last one, each thing once, through a `UserPromptSubmit` hook passed with `--settings`. A commis that was archived in the meantime is included. Set `"news": false` to turn it off; the status line and `crew` show the same.
 
 **Archiving.** Ten minutes after its report (`crew.coolMinutes`), a commis is archived. It stays open, napping, while it has uncommitted files, commits that are neither pushed nor merged into the branch it started from, or an open pull request. If `gh` cannot say whether a pushed branch has a pull request, it stays open too. A chef cannot be archived while it has commis, and a commis cannot start commis.
+
+**Cleaning up.** Archiving also deletes the commis' local branch when every commit on it is somewhere else too: in the commit or the branch it started from, or on a remote. Otherwise the branch stays, and it always stays after `--discard` and with `"keepBranches": true`. Branches on a remote are never deleted. The record, the talk and the log of a room are removed 30 days after it was archived (`crew.keepDays`, `0` keeps them for ever), when a chef opens or when you run `crew prune`. After that, `crew show` no longer finds the room.
 
 **Permissions.** A commis runs with `--permission-mode acceptEdits` and nobody to approve anything else: it can edit files, `git add`, `git commit`, report and ask. Everything else that would prompt is denied.
 
@@ -205,6 +208,8 @@ Set `"statusLine": false` to keep your own. maitre-cli never edits your Claude s
     "idleMinutes": 20,
     "retries": 3,
     "retrySeconds": 30,
+    "keepBranches": false,
+    "keepDays": 30,
     "brigade": {
       "enabled": true,
       "rounds": 3,
