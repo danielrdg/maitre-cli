@@ -155,6 +155,21 @@ With no test command found and no rule of your own in `crew.allowedTools`, `crew
 
 **Errors that pass.** A turn that ends in a 429, a server error (5xx, overloaded) or a stall is started again in the same session, up to `crew.retries` times (3), after `crew.retrySeconds` (30), then twice that, and so on. A stall is a Claude that printed nothing for `crew.idleMinutes` (20): it is stopped. `0` never stops one. After the last try the commis is failed, as before.
 
+## The terminal
+
+[`terminal/`](terminal) is a terminal application of its own, for Linux, macOS and Windows: tabs of shells and chef
+sessions, the crew always visible at the left, and a view for each commis where you read its brigade, answer it,
+restart it and archive it, without typing a `crew` command. It is new and has not yet been run on a real display.
+
+```sh
+cd terminal
+npm install
+npm start
+```
+
+It has its own dependencies (Electron, xterm.js, node-pty); the CLI still has none at run time. See
+[terminal/README.md](terminal/README.md) for the shortcuts, the settings and what is not done.
+
 ## Accounts and failover
 
 An account is a Claude Code config directory, selected with `CLAUDE_CONFIG_DIR`.

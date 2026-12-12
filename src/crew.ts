@@ -107,19 +107,25 @@ export function ahead(room: Room, env: NodeJS.ProcessEnv = process.env, now: num
 
 // ---- news -----------------------------------------------------------------------------------------------
 
-// What a commis has for its chef right now, and a key that changes when that does.
+// A key for what a commis has to say right now, which changes when that does.
+export function newsKey(r: Room): string | undefined {
+  if (r.archivedAt === undefined && r.phase === 'asking' && r.question !== undefined) return `ask:${r.question}`;
+  if (r.archivedAt === undefined && r.phase === 'failed' && r.failure) return `fail:${r.failure.kind}:${r.failure.text}`;
+  if (r.report && (r.archivedAt !== undefined || r.phase === 'reported' || r.phase === 'napping')) return `report:${r.report.at}`;
+  return undefined;
+}
+
+// What a commis has for its chef, with that key.
 function newsOf(r: Room, self: string): { key: string; line: string } | undefined {
+  const key = newsKey(r);
+  if (key === undefined) return undefined;
   const short = (s: string) => {
     const t = clean(s);
     return t.length > 400 ? `${t.slice(0, 400)}…` : t;
   };
-  if (r.archivedAt === undefined && r.phase === 'asking' && r.question !== undefined)
-    return { key: `ask:${r.question}`, line: `${r.room} asks: ${short(r.question)}\n  reply with: ${self} crew answer ${r.room} "<reply>"` };
-  if (r.archivedAt === undefined && r.phase === 'failed' && r.failure)
-    return { key: `fail:${r.failure.kind}:${r.failure.text}`, line: `${r.room} failed (${r.failure.kind}): ${short(r.failure.text)}\n  see: ${self} crew doctor` };
-  if (r.report && (r.archivedAt !== undefined || r.phase === 'reported' || r.phase === 'napping'))
-    return { key: `report:${r.report.at}`, line: `${r.room} reported: ${short(r.report.text)}\n  in full: ${self} crew show ${r.room}` };
-  return undefined;
+  if (key.startsWith('ask:')) return { key, line: `${r.room} asks: ${short(r.question!)}\n  reply with: ${self} crew answer ${r.room} "<reply>"` };
+  if (key.startsWith('fail:')) return { key, line: `${r.room} failed (${r.failure!.kind}): ${short(r.failure!.text)}\n  see: ${self} crew doctor` };
+  return { key, line: `${r.room} reported: ${short(r.report!.text)}\n  in full: ${self} crew show ${r.room}` };
 }
 
 // What the crew of a chef reported, asked or failed at since the chef was last told. Telling is remembered,

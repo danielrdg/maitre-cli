@@ -35,7 +35,7 @@ export function lookOf(
 }
 
 export type Tone = 'gold' | 'neon' | 'green' | 'blue' | 'red' | 'grey' | 'cream';
-const RGB: Record<Tone, [number, number, number]> = {
+export const RGB: Record<Tone, [number, number, number]> = {
   gold: [217, 164, 65],
   neon: [255, 95, 162],
   green: [95, 211, 154],
