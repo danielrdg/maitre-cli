@@ -189,6 +189,9 @@ function runClaude(rec: Room, env: NodeJS.ProcessEnv, idleMs: number): Promise<O
       clearTimeout(idle);
       fail(err);
     });
+    // First of all: Claude waits only a few seconds for its prompt, and the write below can wait for a lock.
+    child.stdin.on('error', () => {});
+    child.stdin.end(prompt);
     if (child.pid !== undefined) updateRoom(rec.room, () => ({ claudePid: child.pid }), env);
     let rest = '';
     let stderr = '';
@@ -234,10 +237,11 @@ function runClaude(rec: Room, env: NodeJS.ProcessEnv, idleMs: number): Promise<O
       line(rest);
       if (stalled) return done({ ok: false, kind: 'stalled', text: `Claude printed nothing for ${Math.round(idleMs / 60_000)} minutes and was stopped` });
       const outcome = reader.outcome(code);
+      // On a busy machine Claude can give up waiting for its prompt after three seconds, although the prompt was
+      // written the moment it started. Nothing ran, so the turn is worth starting again.
+      if (!outcome.ok && outcome.kind === 'error' && /no stdin data received/i.test(stderr)) return done({ ok: false, kind: 'stalled', text: 'Claude started too slowly to read its prompt and gave up before running' });
       done(!outcome.ok && outcome.kind === 'error' && stderr.trim() ? { ...outcome, text: `${outcome.text}: ${stderr.trim()}` } : outcome);
     });
-    child.stdin.on('error', () => {});
-    child.stdin.end(prompt);
   });
 }
 

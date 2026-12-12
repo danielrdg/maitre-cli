@@ -152,6 +152,19 @@ test('a throttled turn is started again in the same session, and says so', async
   }
 });
 
+test('a Claude that gave up waiting for its prompt is started again', async () => {
+  const s = setup();
+  try {
+    const r = spawn(s, 'a', '[fake:deaf-once] do it');
+    await supervise(r.room, s.env, { retryMs: 10 });
+    assert.equal(room(s, r.room).report?.text, 'hi there');
+    assert.equal(s.calls().length, 2);
+    assert.match(readTalk(r.room, s.env).lines.map((l) => l.text).join('\n'), /commis: stalled, trying again/);
+  } finally {
+    s.done();
+  }
+});
+
 test('it gives up after crew.retries and stays failed', async () => {
   const s = setup({ retries: 2 });
   try {
