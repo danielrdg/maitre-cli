@@ -20,7 +20,6 @@ test('the main process answers its own page only, and checks what it is sent', a
   const opened: string[] = [];
   const written: string[] = [];
   let preferences: Record<string, unknown> = {};
-  let windowOptions: Record<string, unknown> = {};
   let data: (d: string) => void = () => {};
 
   const webContents = { send: (...args: unknown[]) => sent.push(args), setWindowOpenHandler: () => {}, on: () => {} };
@@ -28,7 +27,6 @@ test('the main process answers its own page only, and checks what it is sent', a
     webContents = webContents;
     constructor(options: { webPreferences: Record<string, unknown> }) {
       preferences = options.webPreferences;
-      windowOptions = options;
     }
     isDestroyed = () => false;
     isFocused = () => true;
@@ -39,7 +37,6 @@ test('the main process answers its own page only, and checks what it is sent', a
     app: { whenReady: async () => {}, on: (name: string, fn: () => void) => name === 'before-quit' && quitting.push(fn), quit: () => {}, setAppUserModelId: () => {} },
     BrowserWindow,
     ipcMain: { handle: register, on: register },
-    screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1000, height: 700 } }) },
     Menu: { setApplicationMenu: () => {}, buildFromTemplate: () => null },
     session: { defaultSession: { setPermissionRequestHandler: () => {}, setPermissionCheckHandler: () => {} } },
     shell: { openExternal: async (url: string) => opened.push(url) },
@@ -60,8 +57,6 @@ test('the main process answers its own page only, and checks what it is sent', a
     require(join(__dirname, '..', 'main.cjs'));
     await sleep(0);
     assert.deepEqual([preferences.contextIsolation, preferences.nodeIntegration, preferences.sandbox], [true, false, true]);
-    // The window is cut to the work area, with room for the title bar.
-    assert.deepEqual([windowOptions.width, windowOptions.height, windowOptions.minHeight], [1000, 652, 360]);
 
     const page = (channel: string, ...args: unknown[]) => handlers.get(channel)!({ sender: webContents }, ...args);
     assert.equal(handlers.get(CH.ptyOpen)!({ sender: {} }, { cols: 80, rows: 24 }), undefined);

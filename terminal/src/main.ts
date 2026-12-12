@@ -1,5 +1,5 @@
 // The main process: the window, one pseudo-terminal per tab, and the crew read from the state directory.
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, screen, session, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, session, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 import { homedir, release } from 'node:os';
 import { join } from 'node:path';
 import * as pty from 'node-pty';
@@ -9,7 +9,6 @@ import { dirs } from '../../src/paths.js';
 import { readRoom } from '../../src/rooms.js';
 import { CH, type ChefOpened, type Opened, type Result, type RoomView, type Settings, type Size } from './api';
 import { actionArgs, cliCommand, NOT_FOUND, runCli } from './cli';
-import { WINDOW, windowSize } from './layout';
 import { answerText, isClipText, isId, isLink, isRoom, isSize, isWrite } from './guard';
 import { COLORS } from './look';
 import { Notices, type Notice } from './notices';
@@ -212,9 +211,8 @@ function createWindow(): void {
   session.defaultSession.setPermissionCheckHandler(() => false);
 
   win = new BrowserWindow({
-    ...windowSize(screen.getPrimaryDisplay().workAreaSize),
-    minWidth: WINDOW.minWidth,
-    minHeight: WINDOW.minHeight,
+    width: 1200,
+    height: 760,
     title: 'maitre',
     backgroundColor: '#14110f',
     show: !smoke,

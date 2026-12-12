@@ -137,14 +137,15 @@ own files and connect nowhere. Only `http` and `https` links are links, and only
 `npm test` passes on Linux with Node 20.19. It covers the modules that hold the logic, the Markdown parser among
 them, and loads the built main process with stand-ins for Electron and node-pty.
 
-The first two versions of the app were opened on Linux (X11) and worked, with four defects: a room tab whose `×`
-dropped to a second line, a room header that said the state twice (and `1 files`), room buttons cut off by the
-bottom of the window, and a missing Electron binary after `npm ci`.
+The first two versions of the app were opened on Linux (X11) and worked, with three defects: a room tab whose `×`
+dropped to a second line, a room header that said the state twice (and `1 files`), and a missing Electron binary
+after `npm ci`.
 
 Cause of the tab: the tab and the room view both had the class `room`, so the view's `flex-direction: column`
 applied to the tab. The view is now `room-view`, and `test/css.test.ts` fails if a rule meant for something else
-reaches a tab. The cause of the cut-off buttons was not found in the CSS: the flex chain was already right. The
-window is now cut to the work area minus 48 px for a title bar, a guess that has not been measured.
+reaches a tab.
+The room's buttons looked cut off in one screenshot and were whole in a full-screen one, so nothing was changed for
+that beyond `test/css.test.ts` holding the bottom bar at its own height.
 
 Not verified:
 
