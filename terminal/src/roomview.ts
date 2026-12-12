@@ -5,14 +5,14 @@ import type { Room } from '../../src/rooms.js';
 import { clean } from '../../src/theme.js';
 import { money, ROLE_TONE } from '../../src/view.js';
 import type { RoomHeader, RoomPanel, TalkItem } from './api';
-import { cleanLines, rgb, stateMark } from './look';
+import { cleanLines, stateMark, tone } from './look';
 
 // A very long talk is cut to its end.
 const MAX_LINES = 2000;
 
 export function roomHeader(rec: Room, node: Node | undefined): RoomHeader {
   // Not in the tree: it was archived.
-  const look = node ? stateMark(node.state) : { mark: '-', color: rgb('grey') };
+  const look = node ? stateMark(node.state) : { mark: '-', color: tone('grey') };
   return {
     room: rec.room,
     ...look,
@@ -44,7 +44,7 @@ export function talkLines(lines: Line[]): TalkItem[] {
     return {
       time: Number.isNaN(t.getTime()) ? '' : `${two(t.getHours())}:${two(t.getMinutes())}`,
       role: clean(String(l.role)),
-      color: rgb(ROLE_TONE[l.role] ?? 'cream'),
+      color: tone(ROLE_TONE[l.role] ?? 'cream'),
       model: clean(l.model ?? ''),
       kind,
       text: kind === 'say' ? cleanLines(String(l.text)) : clean(String(l.text)),

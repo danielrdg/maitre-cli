@@ -21,7 +21,10 @@ export const CH = {
   clipWrite: 'clip:write',
   linkOpen: 'link:open',
   notice: 'notice:open',
+  look: 'app:look',
 } as const;
+
+import type { Theme } from './themes';
 
 export interface Size {
   cols: number;
@@ -32,18 +35,43 @@ export interface Settings {
   fontFamily: string;
   fontSize: number;
   sidebarWidth: number;
+  lineHeight: number;
+  padding: { vertical: number; horizontal: number };
+  cursorStyle: 'block' | 'bar' | 'underline';
+  cursorBlink: boolean;
+  copyOnSelect: boolean;
+  scrollback: number;
+  theme: string;
+  colors: Partial<Theme>;
+  opacity: number;
+  backgroundImage?: string;
+  backgroundImageOpacity: number;
+  backgroundImageFit: 'cover' | 'contain' | 'tile' | 'center';
   shell?: string;
   shellArgs?: string[];
 }
 
-export interface PageSettings {
+// Everything the page needs to look as configured, and what changes when the config file does.
+export interface Look {
   settings: Settings;
+  // The terminal's colours, for xterm.
+  xterm: Record<string, string>;
+  // CSS variables for the chrome and the CLI's tones.
+  vars: Record<string, string>;
+  // The background image as a data: URL, when there is one.
+  image?: string;
+  // The window was created see-through.
+  transparent: boolean;
+}
+
+export interface PageSettings {
+  look: Look;
   // process.platform of the machine, for the keymap.
   platform: string;
-  // The CLI's tones as CSS colours.
-  colors: Record<string, string>;
   // xterm handles a resize under ConPTY by the build of Windows.
   windowsBuild?: number;
+  // What was wrong with the config or the theme at start.
+  notices: string[];
 }
 
 interface Item {
@@ -134,7 +162,8 @@ export interface Result {
   text: string;
 }
 
-export type Opened = { id: number } | { error: string };
+// A command given on the launch line runs in the first tab, which closes when it ends.
+export type Opened = { id: number; closeOnExit?: boolean; title?: string } | { error: string };
 // null: the folder picker was cancelled.
 export type ChefOpened = { id: number; room: string } | { error: string; room: string } | null;
 
@@ -142,6 +171,8 @@ export interface TerminalApi {
   settings(): Promise<PageSettings>;
   crew(): Promise<SidebarModel>;
   onCrew(listener: (model: SidebarModel) => void): void;
+  // The config file or the theme file changed. `notices` is what is new.
+  onLook(listener: (look: Look, notices: string[]) => void): void;
 
   // Starts a shell and returns its id.
   open(size: Size): Promise<Opened>;

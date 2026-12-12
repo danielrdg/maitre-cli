@@ -22,7 +22,7 @@ test('the sidebar shows each chef with its commis and who needs you', () => {
     const by = Object.fromEntries(shop!.groups.flatMap((g) => g.items).map((k) => [k.room, k]));
     assert.deepEqual(['shop-ask', 'shop-fail', 'shop-done', 'shop-work'].map((r) => by[r]!.mark), ['▲', '✘', '✦', '●']);
     const work = by['shop-work']!;
-    assert.deepEqual([work.station, work.model, work.cost, work.color], ['passe', 'fable', '$1.23', 'rgb(95, 211, 154)']);
+    assert.deepEqual([work.station, work.model, work.cost, work.color], ['passe', 'fable', '$1.23', 'var(--green)']);
     assert.equal(by['shop-ask']!.station, '-');
     assert.match(by['shop-done']!.detail, /^reported, archives in \d+m$/);
     assert.equal(by['shop-ask']!.detail, 'asks: <img src=x onerror=alert(1)>');
