@@ -96,7 +96,7 @@ test('a theme is a built-in, a file in themes/, an absolute path or ~/', () => {
   assert.equal(resolveTheme('Nord', {}, io(o)).theme.background, THEMES.nord!.background);
   const mine = resolveTheme('mine', {}, io(o));
   assert.equal(mine.theme.background, '#010203');
-  assert.equal(mine.file, '/cfg/themes/mine.conf');
+  assert.equal(mine.file?.replaceAll('\\', '/'), '/cfg/themes/mine.conf');
   assert.equal(mine.theme.foreground, MOCHA.foreground);
   assert.equal(resolveTheme('/abs/t.conf', {}, io(o)).theme.background, '#040506');
   assert.equal(resolveTheme('~/t.conf', {}, io(o)).theme.background, '#070809');
@@ -110,6 +110,23 @@ test('a missing, empty or odd theme falls back to the default with a warning', (
     assert.equal(r.warnings.length, 1, name);
   }
   assert.equal(resolveTheme('../x', {}, io(o)).file, undefined);
+});
+
+test('names of Object.prototype members are not themes, colour keys or colours', () => {
+  for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+    const r = resolveTheme(name, {}, io({}));
+    assert.deepEqual(r.theme, MOCHA, name);
+    assert.equal(r.warnings.length, 1, name);
+  }
+  const t = themeFromKitty(parseKitty('constructor #ffffff\n__proto__ #000000\ntoString #123456').map, MOCHA);
+  assert.equal(t.count, 0);
+  const file = resolveTheme('odd', {}, io({ '/cfg/themes/odd.conf': 'constructor #ffffff\n__proto__ #000000' }));
+  assert.deepEqual(file.theme, MOCHA);
+  assert.ok(file.warnings.some((w) => /no colours/.test(w)));
+  // JSON.parse makes "__proto__" an own key, which an object literal would not.
+  const c = parseSettings({ terminal: { colors: JSON.parse('{"constructor":"#ffffff","__proto__":"#000000","background":"#010101"}') } });
+  assert.deepEqual(c.settings.colors, { background: '#010101' });
+  assert.ok(c.warnings.length >= 1);
 });
 
 test('colour overrides go on top of the theme', () => {

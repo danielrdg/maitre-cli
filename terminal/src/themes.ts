@@ -11,7 +11,8 @@ export type Theme = Record<ThemeKey, string>;
 
 const ANSI = THEME_KEYS.slice(6);
 // kitty's names for the same fields.
-export const KITTY_KEYS: Record<string, ThemeKey> = {
+// Null prototype: a key such as "constructor" or "__proto__" from an untrusted file must not find anything.
+export const KITTY_KEYS: Record<string, ThemeKey> = Object.assign(Object.create(null), {
   background: 'background',
   foreground: 'foreground',
   cursor: 'cursor',
@@ -19,7 +20,7 @@ export const KITTY_KEYS: Record<string, ThemeKey> = {
   selection_background: 'selectionBackground',
   selection_foreground: 'selectionForeground',
   ...Object.fromEntries(ANSI.map((k, i) => [`color${i}`, k])),
-};
+});
 
 // bg fg cursor cursorText selBg selFg, then color0 to color15.
 const make = (s: string): Theme => {
@@ -28,7 +29,7 @@ const make = (s: string): Theme => {
 };
 
 // Written from memory of the published palettes; the README lists which are uncertain.
-export const THEMES: Record<string, Theme> = {
+export const THEMES: Record<string, Theme> = Object.assign(Object.create(null), {
   'catppuccin-mocha': make('1e1e2e cdd6f4 f5e0dc 1e1e2e 585b70 cdd6f4  45475a f38ba8 a6e3a1 f9e2af 89b4fa f5c2e7 94e2d5 bac2de  585b70 f38ba8 a6e3a1 f9e2af 89b4fa f5c2e7 94e2d5 a6adc8'),
   'catppuccin-latte': make('eff1f5 4c4f69 dc8a78 eff1f5 acb0be 4c4f69  5c5f77 d20f39 40a02b df8e1d 1e66f5 ea76cb 179299 acb0be  6c6f85 d20f39 40a02b df8e1d 1e66f5 ea76cb 179299 bcc0cc'),
   monokai: make('272822 f8f8f2 f8f8f2 272822 49483e f8f8f2  272822 f92672 a6e22e f4bf75 66d9ef ae81ff a1efe4 f8f8f2  75715e f92672 a6e22e f4bf75 66d9ef ae81ff a1efe4 f9f8f5'),
@@ -39,7 +40,7 @@ export const THEMES: Record<string, Theme> = {
   'solarized-dark': make('002b36 839496 93a1a1 002b36 073642 93a1a1  073642 dc322f 859900 b58900 268bd2 d33682 2aa198 eee8d5  002b36 cb4b16 586e75 657b83 839496 6c71c4 93a1a1 fdf6e3'),
   'solarized-light': make('fdf6e3 657b83 586e75 fdf6e3 eee8d5 586e75  073642 dc322f 859900 b58900 268bd2 d33682 2aa198 eee8d5  002b36 cb4b16 586e75 657b83 839496 6c71c4 93a1a1 fdf6e3'),
   'tokyo-night': make('1a1b26 c0caf5 c0caf5 1a1b26 283457 c0caf5  15161e f7768e 9ece6a e0af68 7aa2f7 bb9af7 7dcfff a9b1d6  414868 f7768e 9ece6a e0af68 7aa2f7 bb9af7 7dcfff c0caf5'),
-};
+});
 export const DEFAULT_THEME = 'catppuccin-mocha';
 
 // "Catppuccin Mocha" and "catppuccin-mocha" are the same theme.

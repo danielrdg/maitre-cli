@@ -169,7 +169,14 @@ function buildLook(initial: boolean): { look: Look; themeFile?: string; notices:
 }
 
 function reload(): void {
-  const built = buildLook(false);
+  let built: ReturnType<typeof buildLook>;
+  try {
+    built = buildLook(false);
+  } catch (err) {
+    // A timer callback must not throw: keep the look the window has.
+    process.stderr.write(`maitre: could not apply the new look: ${(err as Error).message}\n`);
+    return;
+  }
   if (!built) return;
   look = built.look;
   if (built.themeFile !== themeFile) {
