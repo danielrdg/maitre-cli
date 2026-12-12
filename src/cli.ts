@@ -6,7 +6,7 @@ import { readTalk, type Line } from './brigade.js';
 import { chefName, openChef, runChef } from './chef.js';
 import { loadConfig } from './config.js';
 import { canRunTests } from './checks.js';
-import { adopt, answer, archive, ask, crewTree, logFile, news, relink, report, spawnCommis } from './crew.js';
+import { adopt, answer, archive, ask, crewTree, logFile, news, prune, relink, report, spawnCommis } from './crew.js';
 import { isOpen, listRooms, readRoom } from './rooms.js';
 import { supervise } from './supervisor.js';
 import { clean, lookOf, painter, type Paint, type Tone } from './theme.js';
@@ -27,6 +27,7 @@ export const USAGE = `maitre-cli: Claude Code agents as a crew
   maitre-cli crew relink <room> [--account <name>]       restart a commis, optionally on another account
   maitre-cli crew adopt <room> --into <chef>             give an orphan a new chef
   maitre-cli crew archive <room> [--discard]             remove it (--discard drops pending work)
+  maitre-cli crew prune [--days <n>]                     forget rooms archived long ago
   maitre-cli crew doctor                                 ghosts, orphans and failures, with the fix
   maitre-cli crew news                                   what the crew reported or asked since last told
   maitre-cli account list | status                       accounts, in failover order
@@ -184,6 +185,14 @@ async function crew(argv: string[], env: NodeJS.ProcessEnv): Promise<number> {
       print(archive(positionals[0]!, { discard: values.discard === true }, env));
       return 0;
     }
+    case 'prune': {
+      const { values } = parse(rest, { days: { type: 'string' } }, 0);
+      const days = values.days === undefined ? loadConfig(env).crew.keepDays : Number(values.days);
+      if (!Number.isFinite(days) || days < 0) throw new Usage('crew prune [--days <n>]');
+      const gone = prune(env, days);
+      print(days === 0 ? 'crew.keepDays is 0: nothing is ever forgotten' : `forgot ${gone.length} room${gone.length === 1 ? '' : 's'} archived more than ${days} day${days === 1 ? '' : 's'} ago${gone.length > 0 ? `: ${gone.join(', ')}` : ''}`);
+      return 0;
+    }
     default:
       throw new Usage(`unknown command: crew ${sub}`);
   }
@@ -200,6 +209,11 @@ async function claude(argv: string[], env: NodeJS.ProcessEnv): Promise<number> {
     own[flag] = value;
   }
   if (rest[0] === '--') rest.shift();
+  try {
+    prune(env);
+  } catch {
+    // Housekeeping never keeps a session from opening.
+  }
   const room = openChef(own['--room'] ?? chefName(process.cwd(), env), env, own['--account']);
   return runChef(room, rest, env);
 }

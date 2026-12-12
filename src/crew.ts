@@ -1,18 +1,18 @@
 // The brigade. A chef is a session the user opened; a commis is a headless Claude in its own git worktree,
 // watched by one detached supervisor process. Depth is one: a commis cannot have a crew.
 import { spawn } from 'node:child_process';
-import { closeSync, mkdirSync, openSync, rmSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describeMark, getAccount, marks, pickAccount, priority } from './accounts.js';
-import { remind, roleOf } from './brigade.js';
+import { remind, roleOf, talkFile } from './brigade.js';
 import { testRules } from './checks.js';
 import { loadConfig } from './config.js';
 import { ghPrCheck, git, mustGit, pendingWork, type PrCheck } from './git.js';
 import { pickRepo } from './repos.js';
 import { dirs } from './paths.js';
 import { alive, killTree, onPath } from './proc.js';
-import { assertName, createRoom, isOpen, listRooms, openChildren, openRoom, readRoom, updateRoom, type Room } from './rooms.js';
+import { assertName, createRoom, isOpen, listRooms, openChildren, openRoom, readRoom, roomFile, updateRoom, type Room } from './rooms.js';
 import { clean } from './theme.js';
 
 export const BEAT_MS = 5_000;
@@ -337,9 +337,50 @@ export function archive(room: string, o: { discard?: boolean; prCheck?: PrCheck 
   }
   if (r.supervisor && r.supervisor.pid !== process.pid && supervised(r)) killTree(r.supervisor.pid);
   if (o.discard && r.claudePid !== undefined) killTree(r.claudePid);
+  // Asked while the worktree is still there. After --discard the branch may be all that is left of the work.
+  const spare = !o.discard && !loadConfig(env).crew.keepBranches && spareBranch(r);
   removeWorktree(r, o.discard === true);
+  const removed = spare && git(r.repo!, ['branch', '-D', r.branch!]).ok;
   updateRoom(room, () => ({ archivedAt: Date.now(), supervisor: undefined, claudePid: undefined }), env);
-  return `archived ${room}${r.branch ? ` (branch ${r.branch} kept)` : ''}`;
+  return `archived ${room}${r.branch ? (removed ? ` (branch ${r.branch} removed: its commits are all somewhere else too)` : ` (branch ${r.branch} kept)`) : ''}`;
+}
+
+// Whether the branch holds no commit of its own: each is in the commit or the branch it started from, or on a remote.
+function spareBranch(r: Room): boolean {
+  if (!r.repo || !r.branch || !r.base) return false;
+  const merged = r.baseBranch && git(r.repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${r.baseBranch}`]).ok ? [`refs/heads/${r.baseBranch}`] : [];
+  const own = git(r.repo, ['rev-list', '--count', `refs/heads/${r.branch}`, '--not', r.base, ...merged, '--remotes']);
+  return own.ok && own.out === '0';
+}
+
+const DAY_MS = 86_400_000;
+
+// Forgets rooms archived more than `days` ago: the record, the talk and the log. Branches are not touched.
+// Also removes temporary files a writer that died left among the records.
+export function prune(env: NodeJS.ProcessEnv = process.env, days: number = loadConfig(env).crew.keepDays, now: number = Date.now()): string[] {
+  const gone: string[] = [];
+  if (days > 0) {
+    for (const r of listRooms(env)) {
+      if (r.archivedAt === undefined || now - r.archivedAt < days * DAY_MS) continue;
+      for (const f of [roomFile(r.room, env), talkFile(r.room, env), logFile(r.room, env)]) rmSync(f, { force: true });
+      gone.push(r.room);
+    }
+  }
+  const rooms = dirname(roomFile('x', env));
+  let files: string[] = [];
+  try {
+    files = readdirSync(rooms);
+  } catch {
+    // No rooms yet.
+  }
+  for (const f of files) {
+    try {
+      if (f.endsWith('.tmp') && now - statSync(join(rooms, f)).mtimeMs > DAY_MS) rmSync(join(rooms, f), { force: true });
+    } catch {
+      // Gone meanwhile.
+    }
+  }
+  return gone;
 }
 
 function removeWorktree(r: Room, force: boolean): void {
