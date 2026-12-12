@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { accountEnv, clearMark, describeMark, markExhausted, marks, priority } from './accounts.js';
 import { advance, READ_ONLY, roleOf, rolePrompt, say } from './brigade.js';
 import { loadConfig } from './config.js';
-import { ahead, archive, BEAT_MS, MAX_TEXT, movedPrompt, QUEUED, selfCommand } from './crew.js';
+import { ahead, archive, BEAT_MS, MAX_TEXT, modelOf, movedPrompt, QUEUED, selfCommand } from './crew.js';
 import { ghPrCheck, pendingWork, type PrCheck } from './git.js';
 import { inheritedMcp } from './mcp.js';
 import { childEnv, claudeCommand, killTree } from './proc.js';
@@ -154,8 +154,7 @@ function runClaude(rec: Room, env: NodeJS.ProcessEnv, idleMs: number): Promise<O
   const [cmd, ...pre] = claudeCommand(env);
   const role = rec.brigade ? roleOf(rec.brigade.stage) : undefined;
   const station = role ? crew.brigade.roles[role] : undefined;
-  // --model on the spawn names who does the work; the planner and the pass keep theirs.
-  const model = role === undefined || role === 'cuisinier' ? (rec.model ?? station?.model) : station!.model;
+  const model = modelOf(rec, crew);
   const plongeur = { description: 'Finds and reads files in the repository. Use it for searches and for reading across many files.', prompt: role === 'cuisinier' ? rolePrompt('plongeur', env) : '', model: crew.brigade.roles.plongeur.model, tools: ['Read', 'Grep', 'Glob'] };
   const speaker = role ?? 'commis';
   const args = [

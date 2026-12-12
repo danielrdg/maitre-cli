@@ -96,7 +96,7 @@ export function renderCrew(tree: Tree, o: RenderOpts): string[] {
       if (spread.has(n.rec.parent ?? '') && n.rec.repo) state = `${p.tone('blue', clean(basename(n.rec.repo)))}  ${state}`;
     }
     const spent = r.depth === 0 ? (n as Chef).children.reduce((a, k) => a + (k.rec.spend?.usd ?? 0), 0) : (n.rec.spend?.usd ?? 0);
-    const line = cols(left(r), state, n.rec.account ?? '-', p.dim(clean(n.rec.model ?? '-')), spent > 0 ? money(spent) : '-', minutes(now - n.rec.createdAt));
+    const line = cols(left(r), state, n.rec.account ?? '-', p.dim(clean(n.model ?? n.rec.model ?? '-')), spent > 0 ? money(spent) : '-', minutes(now - n.rec.createdAt));
     lines.push(r.room === o.selected ? p.select(padEnd(line, inner)) : line);
   }
   if (list.length === 0) lines.push(p.dim('   no rooms yet: open one with maitre-cli claude'));
