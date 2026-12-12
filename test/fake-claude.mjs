@@ -64,6 +64,11 @@ if (mode === 'commit') {
   git('add', 'work.txt');
   git('commit', '-m', 'work');
 }
+// What Claude Code prints when it gives up waiting for the prompt on a busy machine.
+if (mode === 'deaf-once' && earlier === 0) {
+  process.stderr.write('Warning: no stdin data received in 3s, proceeding without it.\nError: Input must be provided either through stdin or as a prompt argument when using --print\n');
+  process.exit(1);
+}
 if (mode === 'slow') await new Promise((r) => setTimeout(r, 60_000));
 
 // What each station of a brigade says.
