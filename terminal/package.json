@@ -2,6 +2,8 @@
   "name": "maitre-terminal",
   "version": "0.1.0",
   "private": true,
+  "productName": "maitre-terminal",
+  "desktopName": "maitre-terminal.desktop",
   "description": "A terminal for maitre-cli: your shells and Claude sessions in tabs, your crew in a sidebar.",
   "license": "MIT",
   "main": "dist/main.cjs",
@@ -12,7 +14,10 @@
     "build": "node build.mjs",
     "start": "npm run build && node dist/check-electron.cjs && electron .",
     "smoke": "npm run build && node dist/check-electron.cjs && electron . --smoke",
-    "test": "npm run build && node test.mjs"
+    "test": "npm run build && node test.mjs",
+    "import-kitty": "npm run build --silent && node dist/import-kitty.cjs",
+    "install-desktop": "npm run build --silent && node dist/desktop.cjs install",
+    "uninstall-desktop": "npm run build --silent && node dist/desktop.cjs uninstall"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",

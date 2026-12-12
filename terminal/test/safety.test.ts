@@ -21,6 +21,9 @@ test('the window is sandboxed and the page may load only itself', () => {
   const csp = /Content-Security-Policy" content="([^"]*)"/.exec(read('src', 'index.html'))?.[1] ?? '';
   assert.match(csp, /default-src 'none'/);
   assert.match(csp, /script-src 'self';/);
+  // The background image is data: read by the main process: no file: and nothing remote.
+  assert.match(csp, /img-src 'self' data:;/);
+  assert.ok(!/file:|https?:|\*/.test(csp), 'the policy names no file, remote or wildcard source');
 });
 
 test('the preload bundle requires nothing but electron', () => {

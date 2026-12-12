@@ -2,6 +2,54 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseKitty, readKitty, resolveTheme, themeFromKitty, themeText } from '../src/kitty';
 import { THEMES, type Theme } from '../src/themes';
+import { kittyImport, writeImport } from '../src/import-kitty';
+import { parseSettings } from '../src/settings';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { configFile } from '../../src/config.js';
+
+// The user's kitty: the font, the padding, the cursor, copy on select and the opacity, with the colours included.
+const USER_KITTY = ['include themes/mocha.conf', 'font_family Meslo LG M', 'font_size 9', 'window_padding_width 6 10', 'cursor_shape block', 'cursor_blink_interval 0', 'copy_on_select clipboard', 'background_opacity 0.75'].join('\n');
+
+test('the import of the user\'s kitty gives the terminal settings that match it', () => {
+  const read = files({ '/k/kitty.conf': USER_KITTY, '/k/themes/mocha.conf': themeText(MOCHA) });
+  const { map, warnings: readWarnings } = readKitty('/k/kitty.conf', read);
+  const imported = kittyImport(map);
+  assert.deepEqual(readWarnings, []);
+  assert.deepEqual(imported.terminal, { fontFamily: 'Meslo LG M, monospace', fontSize: 12, padding: [6, 10], cursorStyle: 'block', cursorBlink: false, copyOnSelect: true, opacity: 0.75, theme: 'kitty' });
+  assert.deepEqual(imported.warnings, []);
+  assert.deepEqual(parseSettings({ terminal: imported.terminal }).warnings, []);
+  assert.deepEqual(resolveTheme('kitty', {}, io({ '/cfg/themes/kitty.conf': imported.theme! })).theme, MOCHA);
+});
+
+test('the import converts units and names, and says what it cannot', () => {
+  const r = kittyImport(parseKitty('font_family family="Fira Code"\ncursor_shape beam\nwindow_padding_width 4 5 6 7\nscrollback_lines -1\nbackground_opacity 3\nbackground_image ~/x.png\ncopy_on_select primary').map);
+  assert.deepEqual(r.terminal, { fontFamily: 'Fira Code, monospace', cursorStyle: 'bar', padding: [4, 5], scrollback: 100_000, opacity: 1 });
+  assert.equal(r.theme, undefined);
+  assert.equal(r.warnings.length, 4);
+  assert.equal(kittyImport(parseKitty('font_family a; } b').map).terminal.fontFamily, undefined);
+});
+
+test('writing the import changes the terminal key and the theme file, and keeps the rest of config.json', () => {
+  const home = mkdtempSync(join(tmpdir(), 'maitre-term-'));
+  try {
+    const env = { MAITRE_CLI_HOME: home };
+    writeFileSync(configFile(env), JSON.stringify({ failover: { enabled: false }, terminal: { sidebarWidth: 300, fontSize: 20 } }));
+    const imported = kittyImport(parseKitty(USER_KITTY + '\nbackground #112233').map);
+    writeImport(imported, env);
+    const config = JSON.parse(readFileSync(configFile(env), 'utf8'));
+    assert.deepEqual(config.failover, { enabled: false });
+    assert.equal(config.terminal.sidebarWidth, 300);
+    assert.equal(config.terminal.fontSize, 12);
+    assert.match(readFileSync(join(home, 'themes', 'kitty.conf'), 'utf8'), /^background #112233$/m);
+    writeFileSync(configFile(env), '{ not json');
+    assert.throws(() => writeImport(imported, env));
+    assert.equal(readFileSync(configFile(env), 'utf8'), '{ not json');
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
 
 const MOCHA = THEMES['catppuccin-mocha']!;
 const files = (o: Record<string, string>) => (p: string) => {
