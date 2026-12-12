@@ -55,7 +55,7 @@ test('the talk is read as it grows', () => {
   try {
     say('shop-work', { role: 'passe', kind: 'say', text: 'one\n\x1b[31mtwo', model: 'fable' }, c.env);
     const first = follow('shop-work', c.env, 0);
-    assert.deepEqual(first.lines.map((l) => [l.role, l.model, l.kind, l.text, l.color]), [['passe', 'fable', 'say', 'one\ntwo', 'rgb(217, 164, 65)']]);
+    assert.deepEqual(first.lines.map((l) => [l.role, l.model, l.kind, l.text, l.color]), [['passe', 'fable', 'say', 'one\ntwo', 'var(--gold)']]);
     assert.match(first.lines[0]!.time, /^\d\d:\d\d$/);
     assert.deepEqual(follow('shop-work', c.env, first.next).lines, []);
     say('shop-work', { role: 'cuisinier', kind: 'tool', text: 'Bash\nls' }, c.env);

@@ -9,6 +9,7 @@ const api: TerminalApi = {
   settings: () => ipcRenderer.invoke(CH.settings),
   crew: () => ipcRenderer.invoke(CH.crew),
   onCrew: (listener) => on(CH.crewChanged, listener),
+  onLook: (listener) => on(CH.look, listener),
   open: (size) => ipcRenderer.invoke(CH.ptyOpen, size),
   newChef: (size) => ipcRenderer.invoke(CH.chefNew, size),
   write: (id, data) => ipcRenderer.send(CH.ptyWrite, id, data),

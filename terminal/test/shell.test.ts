@@ -23,4 +23,6 @@ test('the settings replace the shell and its arguments on each system', () => {
 
 test('a tab does not inherit the Claude session or the room the app was started from', () => {
   assert.deepEqual(ptyEnv({ CLAUDECODE: '1', MAITRE_CLI_ROOM: 'shop', PATH: 'p', GONE: undefined }), { PATH: 'p', TERM_PROGRAM: 'maitre', COLORTERM: 'truecolor' });
+  // The launch line is for the app, not for what it starts.
+  assert.deepEqual(ptyEnv({ MAITRE_TERMINAL_ARGC: '1', MAITRE_TERMINAL_ARG_0: '-e', PATH: 'p' }), { PATH: 'p', TERM_PROGRAM: 'maitre', COLORTERM: 'truecolor' });
 });

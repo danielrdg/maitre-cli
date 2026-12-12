@@ -1,9 +1,9 @@
 // The page: tabs, keys and the sidebar, wired to the bridge.
 import type { ITerminalOptions } from '@xterm/xterm';
-import type { TerminalApi } from './api';
+import type { Look, TerminalApi } from './api';
 import { h } from './dom';
 import { bindingFor, label, sendLabel, type Action } from './keymap';
-import { clampFont, clampSidebar } from './layout';
+import { clampFont, clampSidebar, fitStyle, toCopy } from './layout';
 import { TabList, tabLabel } from './tabs';
 import { createRoomPane, renderSidebar, type RoomPane } from './ui-crew';
 import { createTerm, type TermView } from './ui-term';
@@ -19,14 +19,18 @@ interface View {
   room?: RoomPane;
   // The shell behind a terminal, once started and until it ends.
   pty?: number;
+  // Started by the launch line: the tab goes when the command ends.
+  closeOnExit?: boolean;
 }
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 async function main(): Promise<void> {
   const api = window.maitre;
-  const { settings, platform, colors, windowsBuild } = await api.settings();
-  for (const [tone, color] of Object.entries(colors)) document.documentElement.style.setProperty(`--${tone}`, color);
+  const first = await api.settings();
+  const { platform, windowsBuild } = first;
+  let look = first.look;
+  let settings = look.settings;
 
   const appEl = byId('app');
   const viewsEl = byId('views');
@@ -39,12 +43,18 @@ async function main(): Promise<void> {
   const ptys = new Map<number, number>();
   // Output that came before its tab knew the id.
   const early = new Map<number, string>();
+  // What Ctrl+plus and Ctrl+minus changed; baseSize is the configured one, which Ctrl+0 goes back to.
   let fontSize = settings.fontSize;
+  let baseSize = settings.fontSize;
 
   const termOptions = (): ITerminalOptions => ({
     fontFamily: settings.fontFamily,
     fontSize,
-    theme: { background: '#14110f', foreground: colors.cream, cursor: colors.neon, selectionBackground: '#4a1c28' },
+    lineHeight: settings.lineHeight,
+    cursorStyle: settings.cursorStyle,
+    cursorBlink: settings.cursorBlink,
+    scrollback: settings.scrollback,
+    theme: look.xterm,
     ...(platform === 'win32' ? { windowsPty: { backend: 'conpty' as const, buildNumber: windowsBuild } } : {}),
   });
   const current = (): View | undefined => (tabs.active === undefined ? undefined : views.get(tabs.active));
@@ -151,6 +161,10 @@ async function main(): Promise<void> {
     term.term.onResize((size) => {
       if (view.pty !== undefined) api.resize(view.pty, size);
     });
+    term.term.onSelectionChange(() => {
+      const text = toCopy(settings.copyOnSelect, term.term.getSelection());
+      if (text !== undefined) api.clipboardWrite(text);
+    });
     term.term.onTitleChange((t) => {
       tabs.setTitle(tab.id, t);
       renderTitle(tab.id);
@@ -178,7 +192,14 @@ async function main(): Promise<void> {
     const { id, view, term } = addTerm('shell', 'shell');
     const opened = await api.open(size());
     if ('error' in opened) term.term.write(`${opened.error}\r\n`);
-    else attach(id, view, opened.id);
+    else {
+      if (opened.closeOnExit) view.closeOnExit = true;
+      if (opened.title) {
+        tabs.setTitle(id, opened.title);
+        renderTitle(id);
+      }
+      attach(id, view, opened.id);
+    }
   }
 
   let picking = false;
@@ -221,8 +242,9 @@ async function main(): Promise<void> {
     const view = views.get(id ?? -1);
     if (id === undefined || !view) return;
     view.pty = undefined;
-    // A shell the user left closes its tab. A chef's last words, and a failure, stay to be read.
-    if (code === 0 && tabs.get(id)?.kind === 'shell') closeTab(id);
+    // A command from the launch line closes its tab. So does a shell the user left. A chef's last words, and a
+    // failure, stay to be read.
+    if (view.closeOnExit || (code === 0 && tabs.get(id)?.kind === 'shell')) closeTab(id);
     else view.term!.term.write(`\r\n[ended with code ${code}]\r\n`);
   });
   api.onRoom((room, update) => views.get(tabs.findRoom('room', room)?.id ?? -1)?.room?.apply(update));
@@ -266,6 +288,46 @@ async function main(): Promise<void> {
     if (drag.hasPointerCapture(e.pointerId)) setWidth(e.clientX);
   });
   window.addEventListener('resize', () => setWidth(width));
+
+  // ---- look -----------------------------------------------------------------------------------------------
+
+  const backdrop = byId('backdrop');
+  const applyLook = (next: Look, initial: boolean) => {
+    const before = settings;
+    look = next;
+    settings = next.settings;
+    const root = document.documentElement.style;
+    for (const [name, value] of Object.entries(look.vars)) root.setProperty(`--${name}`, value);
+    root.setProperty('--pad-v', `${settings.padding.vertical}px`);
+    root.setProperty('--pad-h', `${settings.padding.horizontal}px`);
+    if (look.image) {
+      const fit = fitStyle(settings.backgroundImageFit);
+      Object.assign(backdrop.style, { backgroundImage: `url("${look.image}")`, backgroundSize: fit.size, backgroundRepeat: fit.repeat, backgroundPosition: fit.position, opacity: String(settings.backgroundImageOpacity) });
+    } else backdrop.style.backgroundImage = 'none';
+    if (initial || settings.sidebarWidth !== before.sidebarWidth) setWidth(settings.sidebarWidth);
+    // Ctrl+plus is kept for the running window until the configured size itself changes.
+    if (settings.fontSize !== before.fontSize) {
+      baseSize = settings.fontSize;
+      fontSize = baseSize;
+    }
+    for (const v of views.values()) {
+      if (!v.term) continue;
+      const o = v.term.term.options;
+      o.fontFamily = settings.fontFamily;
+      o.fontSize = fontSize;
+      o.lineHeight = settings.lineHeight;
+      o.cursorStyle = settings.cursorStyle;
+      o.cursorBlink = settings.cursorBlink;
+      o.scrollback = settings.scrollback;
+      o.theme = look.xterm;
+    }
+    current()?.term?.fit();
+  };
+  applyLook(look, true);
+  api.onLook((next, notices) => {
+    applyLook(next, false);
+    if (notices.length > 0) say(notices.join(' · '));
+  });
 
   const toggleSidebar = () => {
     const collapsed = appEl.classList.toggle('collapsed');
@@ -331,7 +393,7 @@ async function main(): Promise<void> {
       case 'fontDown':
         return setFont(fontSize - 1);
       case 'fontReset':
-        return setFont(settings.fontSize);
+        return setFont(baseSize);
       case 'newChef':
         return void newChef();
       case 'toggleSidebar':
@@ -369,6 +431,7 @@ async function main(): Promise<void> {
   // Covers the window, the sidebar and the find bar changing size.
   new ResizeObserver(() => current()?.term?.fit()).observe(viewsEl);
   await newShell();
+  if (first.notices.length > 0) say(first.notices.join(' · '));
 }
 
 void main();

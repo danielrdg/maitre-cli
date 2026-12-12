@@ -22,7 +22,7 @@ export function createTerm(parent: HTMLElement, options: ITerminalOptions, openL
   parent.append(el);
 
   // linkHandler is for the links a program marks as such; without it xterm would open them itself.
-  const term = new Terminal({ ...options, allowProposedApi: true, cursorBlink: true, scrollback: 10_000, linkHandler: { activate: (_e, url) => openLink(url) } });
+  const term = new Terminal({ ...options, allowProposedApi: true, allowTransparency: true, linkHandler: { activate: (_e, url) => openLink(url) } });
   const fit = new FitAddon();
   const search = new SearchAddon();
   term.loadAddon(fit);

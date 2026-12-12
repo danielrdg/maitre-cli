@@ -23,6 +23,6 @@ export function shellFor(settings: Pick<Settings, 'shell' | 'shellArgs'>, env: N
 // What a tab inherits. Not the Claude session or the room the app may have been started from.
 export function ptyEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(childEnv(env))) if (v !== undefined && k !== 'MAITRE_CLI_ROOM') out[k] = v;
+  for (const [k, v] of Object.entries(childEnv(env))) if (v !== undefined && k !== 'MAITRE_CLI_ROOM' && !k.startsWith('MAITRE_TERMINAL_')) out[k] = v;
   return { ...out, TERM_PROGRAM: 'maitre', COLORTERM: 'truecolor' };
 }
