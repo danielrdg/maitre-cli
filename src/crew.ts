@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { describeMark, getAccount, marks, pickAccount, priority } from './accounts.js';
 import { remind, roleOf, talkFile } from './brigade.js';
 import { testRules } from './checks.js';
-import { loadConfig } from './config.js';
+import { loadConfig, type Config } from './config.js';
 import { ghPrCheck, git, mustGit, pendingWork, type PrCheck } from './git.js';
 import { pickRepo } from './repos.js';
 import { dirs } from './paths.js';
@@ -39,6 +39,15 @@ export interface Node {
   detail: string;
   // When a reported commis may be archived.
   archiveAt?: number;
+  // The model its turns run on: for a brigade, the one of the station it is at.
+  model?: string;
+}
+
+// --model on the spawn names who does the work; the planner and the pass keep theirs.
+export function modelOf(r: Room, crew: Config['crew']): string | undefined {
+  if (!r.brigade) return r.model;
+  const role = roleOf(r.brigade.stage);
+  return role === 'cuisinier' ? (r.model ?? crew.brigade.roles.cuisinier.model) : crew.brigade.roles[role].model;
 }
 
 export interface Chef extends Node {
@@ -73,10 +82,14 @@ export function classify(rec: Room, o: { now: number; coolMs: number; parentOpen
 }
 
 export function crewTree(env: NodeJS.ProcessEnv = process.env, now: number = Date.now()): Tree {
-  const coolMs = loadConfig(env).crew.coolMinutes * 60_000;
+  const { crew } = loadConfig(env);
+  const coolMs = crew.coolMinutes * 60_000;
   const open = listRooms(env).filter(isOpen);
   const chefNames = new Set(open.filter((r) => r.parent === undefined).map((r) => r.room));
-  const node = (rec: Room, parentOpen: boolean): Node => ({ rec, ...classify(rec, { now, coolMs, parentOpen }) });
+  const node = (rec: Room, parentOpen: boolean): Node => {
+    const model = modelOf(rec, crew);
+    return { rec, ...classify(rec, { now, coolMs, parentOpen }), ...(model !== undefined ? { model } : {}) };
+  };
   return {
     chefs: open.filter((r) => r.parent === undefined).map((r) => ({ ...node(r, true), children: open.filter((k) => k.parent === r.room).map((k) => node(k, true)) })),
     orphans: open.filter((r) => r.parent !== undefined && !chefNames.has(r.parent)).map((r) => node(r, false)),

@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readTalk, verdict, withoutHeldBack } from '../src/brigade.js';
 import { openChef } from '../src/chef.js';
-import { answer, archive, spawnCommis } from '../src/crew.js';
+import { answer, archive, crewTree, spawnCommis } from '../src/crew.js';
 import { readRoom, updateRoom } from '../src/rooms.js';
 import { supervise } from '../src/supervisor.js';
 import { sandbox, until, type Sandbox } from './sandbox.js';
@@ -139,6 +139,29 @@ test('a role file in the config directory replaces the shipped one; the CLI prin
     const out = s.cli('crew', 'talk', 'app-two').out;
     assert.match(out, /sous-chef \(opus\)\n +PLAN v1: do it/);
     assert.match(out, /-- passe: approved|── passe: approved/);
+  } finally {
+    s.done();
+  }
+});
+
+test('the tree shows the model of the station a brigade is at', () => {
+  const s = setup({ roles: { passe: { model: 'opus' } } });
+  try {
+    const at = (name: string) => crewTree(s.env).chefs[0]!.children.find((k) => k.rec.room === name)!.model;
+    const r = spawnCommis({ chef: 'app', name: 'job', brief: 'task', cwd: s.repo, brigade: true }, s.env, noStart);
+    assert.equal(at(r.room), 'opus');
+    const stage = (to: 'critique' | 'cook' | 'review') => updateRoom(r.room, (x) => ({ brigade: { ...x.brigade!, stage: to } }), s.env);
+    stage('cook');
+    assert.equal(at(r.room), 'sonnet');
+    stage('review');
+    assert.equal(at(r.room), 'opus');
+    // --model on the spawn is the cook's; a single session has only that.
+    const named = spawnCommis({ chef: 'app', name: 'named', brief: 'task', cwd: s.repo, brigade: true, model: 'haiku' }, s.env, noStart);
+    assert.equal(at(named.room), 'opus');
+    updateRoom(named.room, (x) => ({ brigade: { ...x.brigade!, stage: 'cook' } }), s.env);
+    assert.equal(at(named.room), 'haiku');
+    assert.equal(at(spawnCommis({ chef: 'app', name: 'solo', brief: 'task', cwd: s.repo }, s.env, noStart).room), undefined);
+    assert.match(s.cli('crew').out, /app-named .* haiku /);
   } finally {
     s.done();
   }
