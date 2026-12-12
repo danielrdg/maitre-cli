@@ -27,7 +27,7 @@ function setup(work = 'ok', backup = 'ok'): Sandbox {
   behave(s, 'backup', backup);
   // No cooling: a successful turn archives at once, so supervise() returns.
   const config = JSON.parse(readFileSync(join(s.home, 'config.json'), 'utf8'));
-  s.config({ ...config, crew: { coolMinutes: 0 } });
+  s.config({ ...config, crew: { coolMinutes: 0, retries: 0 } });
   openChef('app', s.env);
   return s;
 }

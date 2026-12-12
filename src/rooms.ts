@@ -10,7 +10,15 @@ import { readJson, withLock, writeJson } from './store.js';
 export { validName };
 
 export type Phase = 'starting' | 'working' | 'asking' | 'reported' | 'napping' | 'failed';
-export type FailureKind = 'usage' | 'credits' | 'auth' | 'throttled' | 'error';
+// server: the API answered 5xx or was overloaded. stalled: Claude printed nothing for too long and was stopped.
+export type FailureKind = 'usage' | 'credits' | 'auth' | 'throttled' | 'server' | 'stalled' | 'error';
+
+export interface Spend {
+  usd: number;
+  in: number;
+  out: number;
+  turns: number;
+}
 
 export interface Room {
   room: string;
@@ -42,6 +50,14 @@ export interface Room {
   report?: { at: number; text: string };
   failure?: { kind: FailureKind; text: string; resetsAt?: number };
   napReason?: string;
+  // Rules for the project's own test commands, found when the commis was started.
+  tools?: string[];
+  // What its turns have cost so far, in all and for each station ("commis" for a single session).
+  spend?: Spend & { by: Record<string, Spend> };
+  // How many times in a row a turn was started again after a passing error.
+  retries?: number;
+  // The report, question or failure its chef was last told about.
+  told?: string;
   // Set when the commis is a brigade rather than a single session.
   brigade?: Brigade;
 }

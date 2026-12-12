@@ -13,11 +13,17 @@ const run = (name: string) => {
 
 test('what Claude Code printed maps to the right outcome', () => {
   assert.deepEqual(run('ok'), { ok: true, text: 'hi there' });
-  const kinds = { 'usage-limit': 'usage', billing: 'credits', auth: 'auth', throttled: 'throttled', overloaded: 'error' };
+  const kinds = { 'usage-limit': 'usage', billing: 'credits', auth: 'auth', throttled: 'throttled', overloaded: 'server' };
   for (const [name, kind] of Object.entries(kinds)) {
     const o = run(name);
     assert.equal(!o.ok && o.kind, kind, name);
   }
+});
+
+test('what the turn cost is read from the result, cached tokens included', () => {
+  const r = turnReader();
+  r.feed(JSON.stringify({ type: 'result', is_error: false, result: 'ok', total_cost_usd: 0.5, usage: { input_tokens: 10, cache_read_input_tokens: 90, cache_creation_input_tokens: 5, output_tokens: 7 } }));
+  assert.deepEqual(r.outcome(0), { ok: true, text: 'ok', spent: { usd: 0.5, in: 105, out: 7 } });
 });
 
 test('a usage limit carries its reset time', () => {

@@ -16,6 +16,8 @@ export function minutes(ms: number): string {
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`;
 }
 
+export const money = (usd: number): string => `$${usd.toFixed(2)}`;
+
 export interface Row {
   room: string;
   node: Node | Chef;
@@ -63,13 +65,20 @@ export function renderCrew(tree: Tree, o: RenderOpts): string[] {
   const modelW = 8;
   const ageW = 5;
   const leftW = Math.min(Math.floor(inner * 0.4), Math.max(16, ...list.map((r) => visibleLength(left(r)))) + 2);
-  const stateW = inner - leftW - accountW - modelW - ageW;
-  const cols = (a: string, b: string, c: string, d: string, e: string) =>
-    padEnd(clip(a, leftW - 1, p.look), leftW) + padEnd(clip(b, stateW - 1, p.look), stateW) + padEnd(clip(c, accountW - 1, p.look), accountW) + padEnd(clip(d, modelW - 1, p.look), modelW) + e;
+  // The cost has a column when something was spent and the terminal is wide enough to keep the state readable.
+  const costW = width >= 90 && commis.some((n) => n.rec.spend) ? 8 : 0;
+  const stateW = inner - leftW - accountW - modelW - costW - ageW;
+  const cols = (a: string, b: string, c: string, d: string, cost: string, e: string) =>
+    padEnd(clip(a, leftW - 1, p.look), leftW) +
+    padEnd(clip(b, stateW - 1, p.look), stateW) +
+    padEnd(clip(c, accountW - 1, p.look), accountW) +
+    padEnd(clip(d, modelW - 1, p.look), modelW) +
+    (costW ? padEnd(clip(cost, costW - 1, p.look), costW) : '') +
+    e;
 
   // A commis is labelled with its repository only when its chef has crew in more than one.
   const spread = new Set(tree.chefs.filter((c) => new Set(c.children.map((k) => k.rec.repo)).size > 1).map((c) => c.rec.room));
-  const lines = [p.dim(cols('   room', 'state', 'account', 'model', 'age'))];
+  const lines = [p.dim(cols('   room', 'state', 'account', 'model', 'cost', 'age'))];
   for (const r of list) {
     const n = r.node;
     // Orphans get a heading, so they do not read as the last chef's crew.
@@ -86,7 +95,8 @@ export function renderCrew(tree: Tree, o: RenderOpts): string[] {
       if (needsYou(n) || n.state === 'ghost' || n.state === 'orphan') state = p.tone(TONE[n.state], state);
       if (spread.has(n.rec.parent ?? '') && n.rec.repo) state = `${p.tone('blue', clean(basename(n.rec.repo)))}  ${state}`;
     }
-    const line = cols(left(r), state, n.rec.account ?? '-', p.dim(clean(n.rec.model ?? '-')), minutes(now - n.rec.createdAt));
+    const spent = r.depth === 0 ? (n as Chef).children.reduce((a, k) => a + (k.rec.spend?.usd ?? 0), 0) : (n.rec.spend?.usd ?? 0);
+    const line = cols(left(r), state, n.rec.account ?? '-', p.dim(clean(n.rec.model ?? '-')), spent > 0 ? money(spent) : '-', minutes(now - n.rec.createdAt));
     lines.push(r.room === o.selected ? p.select(padEnd(line, inner)) : line);
   }
   if (list.length === 0) lines.push(p.dim('   no rooms yet: open one with maitre-cli claude'));

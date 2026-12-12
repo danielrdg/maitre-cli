@@ -4,12 +4,12 @@ import { spawn } from 'node:child_process';
 import { accountEnv, clearMark, describeMark, markExhausted, marks, priority } from './accounts.js';
 import { advance, READ_ONLY, roleOf, rolePrompt, say } from './brigade.js';
 import { loadConfig } from './config.js';
-import { archive, BEAT_MS, MAX_TEXT, movedPrompt, selfCommand } from './crew.js';
+import { ahead, archive, BEAT_MS, MAX_TEXT, movedPrompt, QUEUED, selfCommand } from './crew.js';
 import { ghPrCheck, pendingWork, type PrCheck } from './git.js';
 import { inheritedMcp } from './mcp.js';
-import { childEnv, claudeCommand } from './proc.js';
-import { isOpen, readRoom, updateRoom, type Room } from './rooms.js';
-import { turnReader, type Outcome } from './signals.js';
+import { childEnv, claudeCommand, killTree } from './proc.js';
+import { isOpen, readRoom, updateRoom, type FailureKind, type Room, type Spend } from './rooms.js';
+import { turnReader, type Outcome, type Spent } from './signals.js';
 
 const log = (s: string) => process.stdout.write(`${new Date().toISOString()} ${s}\n`);
 
@@ -17,6 +17,32 @@ export interface SuperviseOpts {
   prCheck?: PrCheck;
   // How often a napping commis is looked at again.
   recheckMs?: number;
+  // These replace the configured times, for tests.
+  retryMs?: number;
+  idleMs?: number;
+  queueMs?: number;
+}
+
+const sleep = (ms: number) => new Promise((f) => setTimeout(f, ms));
+
+// Errors that pass by themselves: the same turn is worth starting again.
+const PASSING: readonly FailureKind[] = ['throttled', 'server', 'stalled'];
+
+const plus = (a: Spend | undefined, s: Spent): Spend => ({ usd: (a?.usd ?? 0) + s.usd, in: (a?.in ?? 0) + s.in, out: (a?.out ?? 0) + s.out, turns: (a?.turns ?? 0) + 1 });
+
+// Waits until this commis is one of the crew.maxActive that may run Claude. False when the room is no longer ours.
+async function place(room: string, env: NodeJS.ProcessEnv, o: SuperviseOpts): Promise<boolean> {
+  for (;;) {
+    const r = mine(room, env);
+    if (r?.phase !== 'starting') return false;
+    const max = loadConfig(env, log).crew.maxActive;
+    if (max === 0 || ahead(r, env) < max) return true;
+    if (r.activity !== QUEUED) {
+      log(`queued: ${max} commis are already at work`);
+      updateRoom(room, () => ({ activity: QUEUED }), env);
+    }
+    await sleep(o.queueMs ?? 2000);
+  }
 }
 
 // Still ours: nobody archived the room or started another supervisor for it.
@@ -33,7 +59,7 @@ export async function supervise(room: string, env: NodeJS.ProcessEnv = process.e
   try {
     // More than one turn only when the commis moves to another account; `tried` keeps it from going round.
     const tried = new Set<string>();
-    while (mine(room, env)?.phase === 'starting') await turn(room, env, tried);
+    while (await place(room, env, o)) await turn(room, env, tried, o);
     await cool(room, env, o);
   } finally {
     clearInterval(beat);
@@ -42,17 +68,22 @@ export async function supervise(room: string, env: NodeJS.ProcessEnv = process.e
   }
 }
 
-async function turn(room: string, env: NodeJS.ProcessEnv, tried: Set<string>): Promise<void> {
+async function turn(room: string, env: NodeJS.ProcessEnv, tried: Set<string>, o: SuperviseOpts): Promise<void> {
   const rec = updateRoom(room, () => ({ phase: 'working', activity: undefined }), env);
+  const { crew } = loadConfig(env, log);
   let outcome: Outcome;
   try {
-    outcome = await runClaude(rec, env);
+    outcome = await runClaude(rec, env, o.idleMs ?? crew.idleMinutes * 60_000);
   } catch (err) {
     outcome = { ok: false, kind: 'error', text: (err as Error).message };
   }
-  const now = mine(room, env);
-  if (!now) return;
-  log(`turn ended: ${outcome.ok ? 'ok' : outcome.kind} ${outcome.text}`);
+  if (!mine(room, env)) return;
+  const station = rec.brigade ? roleOf(rec.brigade.stage) : 'commis';
+  const spent = outcome.spent;
+  const now = spent
+    ? updateRoom(room, (r) => ({ spend: { ...plus(r.spend, spent), by: { ...r.spend?.by, [station]: plus(r.spend?.by[station], spent) } }, ...(outcome.ok ? { retries: undefined } : {}) }), env)
+    : updateRoom(room, () => (outcome.ok ? { retries: undefined } : {}), env);
+  log(`turn ended: ${outcome.ok ? 'ok' : outcome.kind} ${outcome.text}${spent ? ` ($${spent.usd.toFixed(2)})` : ''}`);
   if (now.account !== undefined) {
     if (outcome.ok) clearMark(now.account, env);
     else if (outcome.kind === 'usage' || outcome.kind === 'credits') {
@@ -84,13 +115,24 @@ async function turn(room: string, env: NodeJS.ProcessEnv, tried: Set<string>): P
       }
     }
   }
+  if (!outcome.ok && PASSING.includes(outcome.kind) && (now.retries ?? 0) < crew.retries) {
+    const n = (now.retries ?? 0) + 1;
+    const wait = (o.retryMs ?? crew.retrySeconds * 1000) * 2 ** (n - 1);
+    const note = `${station}: ${outcome.kind}, trying again in ${Math.round(wait / 1000)}s (${n} of ${crew.retries})`;
+    say(room, { role: station, kind: 'pass', text: note }, env);
+    log(note);
+    // It keeps its place among the active while it waits.
+    updateRoom(room, () => ({ retries: n, claudePid: undefined, activity: `${outcome.kind}, retry ${n}/${crew.retries}` }), env);
+    await sleep(wait);
+    if (mine(room, env)?.phase === 'working') updateRoom(room, () => ({ phase: 'starting', activity: undefined }), env);
+    return;
+  }
   if (!outcome.ok) {
     const failure = { kind: outcome.kind, text: outcome.text.slice(0, MAX_TEXT), ...(outcome.resetsAt !== undefined ? { resetsAt: outcome.resetsAt } : {}) };
     updateRoom(room, () => ({ phase: 'failed', failure, claudePid: undefined, activity: undefined }), env);
   } else if (now.question !== undefined) {
     updateRoom(room, () => ({ phase: 'asking', claudePid: undefined, activity: undefined }), env);
   } else if (now.brigade) {
-    const { crew } = loadConfig(env, log);
     const step = advance(now, outcome.text, crew.brigade);
     say(room, { role: roleOf(now.brigade.stage), kind: 'pass', text: step.note }, env);
     log(step.note);
@@ -103,7 +145,7 @@ async function turn(room: string, env: NodeJS.ProcessEnv, tried: Set<string>): P
   }
 }
 
-function runClaude(rec: Room, env: NodeJS.ProcessEnv): Promise<Outcome> {
+function runClaude(rec: Room, env: NodeJS.ProcessEnv, idleMs: number): Promise<Outcome> {
   const { crew } = loadConfig(env, log);
   const self = selfCommand(env);
   // Throws if the account was removed: the commis must not fall back to some other login.
@@ -130,16 +172,34 @@ function runClaude(rec: Room, env: NodeJS.ProcessEnv): Promise<Outcome> {
     ...(role === 'cuisinier' ? ['--agents', JSON.stringify({ plongeur })] : []),
     ...(role && READ_ONLY.includes(role) ? ['--disallowedTools', 'Edit', 'Write', 'NotebookEdit'] : []),
     ...(rec.sessionId ? ['--resume', rec.sessionId] : []),
-    '--allowedTools', `Bash(${self} crew ask:*)`, `Bash(${self} crew report:*)`, ...crew.allowedTools,
+    '--allowedTools', `Bash(${self} crew ask:*)`, `Bash(${self} crew report:*)`, ...crew.allowedTools, ...(rec.tools ?? []),
   ];
+  const message = rec.prompt ?? rec.brief ?? '';
+  // The session of a turn that failed may or may not have kept what it was told.
+  const prompt = rec.retries && rec.sessionId ? `The last turn stopped on a passing error before it finished. Carry on from where it was. This is the message it was given, in case it was lost:\n\n${message}` : message;
   const reader = turnReader();
   return new Promise((done, fail) => {
     const child = spawn(cmd!, args, { cwd: rec.worktree, env: { ...account.env, MAITRE_CLI_ROOM: rec.room, ...(role ? { MAITRE_CLI_ROLE: role } : {}) }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-    child.on('error', fail);
+    child.on('error', (err) => {
+      clearTimeout(idle);
+      fail(err);
+    });
     if (child.pid !== undefined) updateRoom(rec.room, () => ({ claudePid: child.pid }), env);
     let rest = '';
     let stderr = '';
     let activity: string | undefined;
+    let stalled = false;
+    let idle: NodeJS.Timeout | undefined;
+    const heard = () => {
+      clearTimeout(idle);
+      if (idleMs > 0)
+        idle = setTimeout(() => {
+          stalled = true;
+          log(`no output for ${Math.round(idleMs / 60_000)} minutes: stopping claude (pid ${child.pid})`);
+          if (child.pid !== undefined) killTree(child.pid);
+        }, idleMs);
+    };
+    heard();
     const line = (l: string) => {
       const seen = reader.feed(l);
       if (seen.sessionId) {
@@ -155,6 +215,7 @@ function runClaude(rec: Room, env: NodeJS.ProcessEnv): Promise<Outcome> {
       }
     };
     child.stdout.setEncoding('utf8').on('data', (d: string) => {
+      heard();
       const lines = (rest + d).split('\n');
       rest = lines.pop()!;
       lines.forEach(line);
@@ -164,12 +225,14 @@ function runClaude(rec: Room, env: NodeJS.ProcessEnv): Promise<Outcome> {
       process.stderr.write(d);
     });
     child.on('close', (code) => {
+      clearTimeout(idle);
       line(rest);
+      if (stalled) return done({ ok: false, kind: 'stalled', text: `Claude printed nothing for ${Math.round(idleMs / 60_000)} minutes and was stopped` });
       const outcome = reader.outcome(code);
       done(!outcome.ok && outcome.kind === 'error' && stderr.trim() ? { ...outcome, text: `${outcome.text}: ${stderr.trim()}` } : outcome);
     });
     child.stdin.on('error', () => {});
-    child.stdin.end(rec.prompt ?? rec.brief ?? '');
+    child.stdin.end(prompt);
   });
 }
 

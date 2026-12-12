@@ -4,7 +4,22 @@
 import { isObject } from './config.js';
 import type { FailureKind } from './rooms.js';
 
-export type Outcome = { ok: true; text: string } | { ok: false; kind: FailureKind; text: string; resetsAt?: number };
+// What a turn used, as Claude Code reports it: dollars at API prices, and tokens in (cached ones included) and out.
+export interface Spent {
+  usd: number;
+  in: number;
+  out: number;
+}
+
+export type Outcome = ({ ok: true; text: string } | { ok: false; kind: FailureKind; text: string; resetsAt?: number }) & { spent?: Spent };
+
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+
+function spentOf(result: Record<string, unknown>): Spent | undefined {
+  const u = isObject(result.usage) ? result.usage : {};
+  const spent = { usd: num(result.total_cost_usd), in: num(u.input_tokens) + num(u.cache_creation_input_tokens) + num(u.cache_read_input_tokens), out: num(u.output_tokens) };
+  return spent.usd + spent.in + spent.out > 0 ? spent : undefined;
+}
 
 // `sub` marks what a subagent said or did.
 export interface Seen {
@@ -62,14 +77,17 @@ export function turnReader(): { feed(line: string): Seen; outcome(exitCode: numb
       if (result === undefined) return { ok: false, kind: 'error', text: `claude exited (code ${exitCode}) without a result` };
       const errors = Array.isArray(result.errors) ? result.errors.join('; ') : '';
       const text = typeof result.result === 'string' ? result.result : errors || String(result.subtype);
-      if (result.is_error !== true) return { ok: true, text };
+      const spent = spentOf(result);
+      const more = spent ? { spent } : {};
+      if (result.is_error !== true) return { ok: true, text, ...more };
       const is = (name: string) => apiError === name || result!.api_error === name;
       let kind: FailureKind = 'error';
       if (is('usage_limit_reached') || (rejected && error === 'rate_limit')) kind = 'usage';
       else if (error === 'billing_error' || is('credits_required')) kind = 'credits';
       else if (error === 'authentication_failed' || error === 'oauth_org_not_allowed') kind = 'auth';
       else if (error === 'rate_limit') kind = 'throttled';
-      return { ok: false, kind, text, ...(kind === 'usage' && resetsAt !== undefined ? { resetsAt } : {}) };
+      else if (error === 'server_error' || num(result.api_error_status) >= 500) kind = 'server';
+      return { ok: false, kind, text, ...(kind === 'usage' && resetsAt !== undefined ? { resetsAt } : {}), ...more };
     },
   };
 }
