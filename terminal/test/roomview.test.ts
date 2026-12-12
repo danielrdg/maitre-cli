@@ -28,11 +28,23 @@ test('the header has the cost of each station, and says when the room is archive
   try {
     const header = () => roomHeader(readRoom('shop-work', c.env)!, findNode(crewTree(c.env), 'shop-work'));
     const open = header();
-    assert.deepEqual([open.state, open.repo, open.branch, open.account, open.archived], ['working', '/code/shop', 'crew/shop-work', '-', false]);
+    assert.match(open.detail, /^working/);
+    assert.deepEqual([open.repo, open.branch, open.account, open.archived], ['/code/shop', 'crew/shop-work', '-', false]);
     assert.deepEqual(open.costs, [{ station: 'passe', cost: '$1.23' }]);
     assert.equal(open.total, '$1.23');
     updateRoom('shop-work', () => ({ archivedAt: Date.now() }), c.env);
-    assert.deepEqual([header().state, header().archived], ['archived', true]);
+    assert.deepEqual([header().detail, header().archived], ['archived', true]);
+  } finally {
+    c.done();
+  }
+});
+
+test('the header says the state once: the reason takes the place of the bare state', () => {
+  const c = crew();
+  try {
+    updateRoom('shop-work', () => ({ phase: 'napping', napReason: 'uncommitted changes (1 file)' }), c.env);
+    const h = roomHeader(readRoom('shop-work', c.env)!, findNode(crewTree(c.env), 'shop-work'));
+    assert.equal(h.detail, 'napping: uncommitted changes (1 file)');
   } finally {
     c.done();
   }

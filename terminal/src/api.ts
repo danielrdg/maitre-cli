@@ -93,7 +93,6 @@ export interface RoomHeader {
   room: string;
   mark: string;
   color: string;
-  state: string;
   detail: string;
   repo: string;
   branch: string;

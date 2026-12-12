@@ -107,6 +107,7 @@ async function main(): Promise<void> {
         return el;
       }),
     );
+    tabsEl.querySelector<HTMLElement>('.tab.current')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   };
 
   function activate(id: number): void {

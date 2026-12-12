@@ -14,9 +14,9 @@ button:disabled { opacity: 0.4; cursor: default; }
 input, textarea { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; }
 
 #app { display: flex; }
-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 
-#sidebar { position: relative; flex: none; width: var(--sidebar); display: flex; flex-direction: column; background: var(--panel); border-right: 1px solid var(--line); }
+#sidebar { position: relative; flex: none; width: var(--sidebar); min-height: 0; display: flex; flex-direction: column; background: var(--panel); border-right: 1px solid var(--line); }
 #sidebar header { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
 .brand { color: var(--neon); font-weight: bold; }
 #badge { background: var(--red); color: var(--bg); border-radius: 8px; padding: 0 6px; font-weight: bold; }
@@ -44,16 +44,17 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 button.group { font-size: 10px; }
 .group.needs { color: var(--red); }
 
-nav { display: flex; align-items: center; gap: 4px; padding: 4px 4px 0; border-bottom: 1px solid var(--line); }
-#tabs { display: flex; flex: 1 1 auto; min-width: 0; overflow: hidden; gap: 2px; }
-/* As wide as its title, and narrower only when the row is full. */
-.tab { display: flex; align-items: center; flex: 0 1 auto; min-width: 56px; max-width: 360px; white-space: nowrap; border: 1px solid var(--line); border-top-width: 2px; border-bottom: 0; border-radius: 5px 5px 0 0; padding: 3px 2px 3px 10px; color: var(--grey); cursor: pointer; }
+nav { display: flex; flex: none; flex-wrap: nowrap; align-items: center; gap: 4px; padding: 4px 4px 0; border-bottom: 1px solid var(--line); }
+/* Tabs past the width scroll (the current one is brought into view) instead of vanishing. */
+#tabs { display: flex; flex: 1 1 auto; flex-wrap: nowrap; align-items: flex-end; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; gap: 2px; }
+/* As wide as its title, and narrower only when the row is full. One line and one height, whatever the glyphs. */
+.tab { display: flex; flex-wrap: nowrap; box-sizing: border-box; height: 26px; line-height: 18px; align-items: center; flex: 0 1 auto; min-width: 56px; max-width: 360px; white-space: nowrap; border: 1px solid var(--line); border-top-width: 2px; border-bottom: 0; border-radius: 5px 5px 0 0; padding: 3px 2px 3px 10px; color: var(--grey); cursor: pointer; }
 .tab:hover { color: var(--cream); }
 .tab.current { background: var(--panel); color: var(--cream); border-top-color: var(--neon); }
-.tab .label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tab .label { display: block; flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tab.chef .label::before { content: "◆ "; color: var(--gold); }
 .tab.room .label::before { content: "● "; color: var(--neon); }
-.tab .close { flex: none; border: 0; padding: 0 5px; }
+.tab .close { flex: none; line-height: inherit; border: 0; padding: 0 5px; }
 nav > button { flex: none; margin-bottom: 3px; white-space: nowrap; }
 
 #findbar { display: flex; gap: 4px; justify-content: flex-end; padding: 4px; }
@@ -64,17 +65,17 @@ nav > button { flex: none; margin-bottom: 3px; white-space: nowrap; }
 #status { padding: 4px 8px; border-top: 1px solid var(--line); }
 .refused { color: var(--red); }
 
-.room { display: flex; flex-direction: column; user-select: text; }
-.room > header { flex: none; padding: 8px 16px; border-bottom: 1px solid var(--line); }
-.room .title { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
-.room h2 { margin: 0; min-width: 0; font-size: 16px; overflow: hidden; text-overflow: ellipsis; }
-.room .detail { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--grey); }
-.room > header .meta { margin-top: 2px; color: var(--grey); font-size: 11px; overflow-wrap: anywhere; }
+.room-view { display: flex; flex-direction: column; user-select: text; }
+.room-view > header { flex: none; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+.room-view > header .title { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
+.room-view > header h2 { flex: none; max-width: 60%; margin: 0; min-width: 0; font-size: 16px; overflow: hidden; text-overflow: ellipsis; }
+.room-view > header .detail { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.room-view > header .meta { margin-top: 2px; color: var(--grey); font-size: 11px; overflow-wrap: anywhere; }
 .scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 16px; line-height: 1.45; overflow-wrap: anywhere; }
 /* One column that stays easy to read in a wide window. */
 .scroll > * { max-width: 900px; }
 .dock { flex: none; padding: 8px 16px; border-top: 1px solid var(--line); background: var(--panel); }
-.dock textarea { display: block; width: 100%; box-sizing: border-box; height: 56px; min-height: 40px; max-height: 40vh; margin-bottom: 6px; resize: vertical; }
+.dock textarea { display: block; width: 100%; box-sizing: border-box; height: 56px; min-height: 40px; max-height: 30vh; margin-bottom: 6px; resize: vertical; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .actions span { min-width: 0; max-height: 4.5em; overflow-y: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
 button.primary { border-color: var(--neon); }

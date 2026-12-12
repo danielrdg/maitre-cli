@@ -14,6 +14,7 @@ const cli = { define: { 'import.meta.url': '__maitreImportMetaUrl' }, banner: { 
 await build({ ...node, ...cli, entryPoints: ['src/main.ts'], outfile: 'dist/main.cjs' });
 // The preload script is sandboxed: it has no __filename and may require nothing but electron.
 await build({ ...node, entryPoints: ['src/preload.ts'], outfile: 'dist/preload.cjs' });
+await build({ ...node, entryPoints: ['src/check-electron.ts'], outfile: 'dist/check-electron.cjs' });
 await build({ ...common, platform: 'browser', target: 'chrome120', format: 'iife', entryPoints: ['src/page.ts'], outfile: 'dist/page.js' });
 rmSync('dist/test', { recursive: true, force: true });
 const tests = readdirSync('test').filter((f) => f.endsWith('.test.ts')).map((f) => `test/${f}`);

@@ -16,7 +16,6 @@ export function roomHeader(rec: Room, node: Node | undefined): RoomHeader {
   return {
     room: rec.room,
     ...look,
-    state: node?.state ?? 'archived',
     detail: clean(node?.detail ?? 'archived'),
     repo: clean(rec.repo ?? '-'),
     branch: clean(rec.branch ?? '-'),

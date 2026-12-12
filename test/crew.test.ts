@@ -63,7 +63,7 @@ test('uncommitted work keeps it napping', async () => {
     const r = spawn(s, 'wip', '[fake:dirty]');
     const run = supervise(r.room, s.env, { recheckMs: 20 });
     await until(() => room(s, r.room).phase === 'napping', 'a nap');
-    assert.match(room(s, r.room).napReason!, /uncommitted changes/);
+    assert.match(room(s, r.room).napReason!, /uncommitted changes \(1 file\)/);
     assert.throws(() => archive(r.room, {}, s.env), /pending work/);
     assert.ok(existsSync(join(r.worktree!, 'work.txt')));
     archive(r.room, { discard: true }, s.env);

@@ -35,7 +35,10 @@ export function pendingWork(room: Room, prCheck: PrCheck = ghPrCheck): string | 
   if (!worktree || !existsSync(worktree)) return undefined;
   const status = git(worktree, ['status', '--porcelain']);
   if (!status.ok) return 'git status failed in the worktree';
-  if (status.out !== '') return `uncommitted changes (${status.out.split('\n').length} files)`;
+  if (status.out !== '') {
+    const n = status.out.split('\n').length;
+    return `uncommitted changes (${n} file${n === 1 ? '' : 's'})`;
+  }
   if (!base) return 'unknown base commit';
   // Commits that are neither in the base nor merged into the branch the commis started from.
   const merged = baseBranch && git(worktree, ['rev-parse', '--verify', '--quiet', `refs/heads/${baseBranch}`]).ok ? [`refs/heads/${baseBranch}`] : [];

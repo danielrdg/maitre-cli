@@ -50,17 +50,21 @@ Needs Node 22.12 or newer, which Electron 45 and its downloader `@electron/get` 
 
 ```sh
 cd terminal
-npm install
+npm ci
+node node_modules/electron/install.js   # downloads Electron's binary, see below
 npm start        # builds and opens the window
 npm test         # type-checks, bundles and runs the tests, no window
 npm run smoke    # opens hidden, runs one shell, prints what it answered and quits
 ```
 
-On Linux, a checkout cannot start Electron until Chromium's sandbox helper is set up, because an npm install
-cannot make it owned by root. Electron is downloaded on its first run, so fetch it first:
+On every system, run `node node_modules/electron/install.js` once after `npm ci`. The electron 45 package has no
+install script, so npm does not download its binary. `npm start` and `npm run smoke` check for it before they
+launch, and stop with that instruction when it is missing. Nothing is downloaded for you.
+
+On Linux, a checkout also cannot start Electron until Chromium's sandbox helper is set up, because an npm install
+cannot make it owned by root. After the step above:
 
 ```sh
-npx install-electron
 sudo chown root node_modules/electron/dist/chrome-sandbox
 sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
 ```
@@ -133,13 +137,21 @@ own files and connect nowhere. Only `http` and `https` links are links, and only
 `npm test` passes on Linux with Node 20.19. It covers the modules that hold the logic, the Markdown parser among
 them, and loads the built main process with stand-ins for Electron and node-pty.
 
-The first version of the app was opened on Linux (X11), with 17 commis, and worked.
+The first two versions of the app were opened on Linux (X11) and worked, with three defects: a room tab whose `×`
+dropped to a second line, a room header that said the state twice (and `1 files`), and a missing Electron binary
+after `npm ci`.
+
+Cause of the tab: the tab and the room view both had the class `room`, so the view's `flex-direction: column`
+applied to the tab. The view is now `room-view`, and `test/css.test.ts` fails if a rule meant for something else
+reaches a tab.
+The room's buttons looked cut off in one screenshot and were whole in a full-screen one, so nothing was changed for
+that beyond `test/css.test.ts` holding the bottom bar at its own height.
 
 Not verified:
 
-- the changes made after that run (Markdown, the one-column room view, the grouped sidebar, the tabs): they have not
-  been seen on a display. Nothing in the new `page.ts`, `ui-crew.ts`, `ui-markdown.ts` or `page.css` has run in a
-  window, only been type-checked and bundled;
-- macOS and Windows: the app has never been tried there, ConPTY and PowerShell included;
+- these fixes have not been seen on a display. They were checked by reading the CSS and the DOM the code builds, and
+  by tests that pin the rules, not by a window;
+- macOS and Windows: the app has never been tried there, ConPTY and PowerShell included, though the CI builds and
+  tests there;
 - which of chef tabs, answer, restart, archive and notifications were used in that first run;
 - the packaged app: there is none.

@@ -10,8 +10,8 @@
   },
   "scripts": {
     "build": "node build.mjs",
-    "start": "npm run build && electron .",
-    "smoke": "npm run build && electron . --smoke",
+    "start": "npm run build && node dist/check-electron.cjs && electron .",
+    "smoke": "npm run build && node dist/check-electron.cjs && electron . --smoke",
     "test": "npm run build && node test.mjs"
   },
   "dependencies": {

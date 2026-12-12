@@ -199,7 +199,7 @@ export function createRoomPane(parent: HTMLElement, actions: RoomActions, option
   const archive = button('Archive', () => void run(actions.archive));
   const buttons = h('div', 'actions', restart, archive, status);
   const dock = h('div', 'dock', form, buttons);
-  const el = h('div', 'view room', head, scroll, dock);
+  const el = h('div', 'view room-view', head, scroll, dock);
   parent.append(el);
 
   const toEnd = () => (scroll.scrollTop = scroll.scrollHeight);
@@ -259,11 +259,11 @@ export function createRoomPane(parent: HTMLElement, actions: RoomActions, option
   };
 
   const renderHeader = (x: RoomHeader) => {
-    const detail = h('span', 'detail', x.detail === x.state ? '' : x.detail);
+    const detail = coloured(x.detail, x.color, 'detail');
     detail.title = x.detail;
     const meta = h('div', 'meta', [x.repo, x.branch, x.account, x.total].join(' · '));
     meta.title = x.costs.length > 0 ? x.costs.map((c) => `cost, ${c.station}: ${c.cost}`).join('\n') : 'No cost yet';
-    head.replaceChildren(h('div', 'title', coloured(x.mark, x.color), h('h2', '', x.room), coloured(x.state, x.color), detail), meta);
+    head.replaceChildren(h('div', 'title', coloured(x.mark, x.color), h('h2', '', x.room), detail), meta);
     archived = x.archived;
   };
 
