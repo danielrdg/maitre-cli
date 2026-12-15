@@ -11,7 +11,13 @@ export interface Spent {
   out: number;
 }
 
-export type Outcome = ({ ok: true; text: string } | { ok: false; kind: FailureKind; text: string; resetsAt?: number }) & { spent?: Spent };
+// A tool call that permissions refused, as the result event lists it.
+export interface Denied {
+  tool: string;
+  what?: string;
+}
+
+export type Outcome = ({ ok: true; text: string } | { ok: false; kind: FailureKind; text: string; resetsAt?: number }) & { spent?: Spent; denied?: Denied[] };
 
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
 
@@ -19,6 +25,17 @@ function spentOf(result: Record<string, unknown>): Spent | undefined {
   const u = isObject(result.usage) ? result.usage : {};
   const spent = { usd: num(result.total_cost_usd), in: num(u.input_tokens) + num(u.cache_creation_input_tokens) + num(u.cache_read_input_tokens), out: num(u.output_tokens) };
   return spent.usd + spent.in + spent.out > 0 ? spent : undefined;
+}
+
+// `permission_denials` may be missing; an item that does not name a tool is no denial.
+function deniedOf(result: Record<string, unknown>): Denied[] {
+  if (!Array.isArray(result.permission_denials)) return [];
+  return result.permission_denials.filter(isObject).flatMap((d) => {
+    if (typeof d.tool_name !== 'string') return [];
+    const input = isObject(d.tool_input) ? d.tool_input : {};
+    const what = [input.command, input.file_path, input.url].find((v) => typeof v === 'string') as string | undefined;
+    return [{ tool: d.tool_name, ...(what !== undefined ? { what } : {}) }];
+  });
 }
 
 // `sub` marks what a subagent said or did.
@@ -78,7 +95,8 @@ export function turnReader(): { feed(line: string): Seen; outcome(exitCode: numb
       const errors = Array.isArray(result.errors) ? result.errors.join('; ') : '';
       const text = typeof result.result === 'string' ? result.result : errors || String(result.subtype);
       const spent = spentOf(result);
-      const more = spent ? { spent } : {};
+      const denied = deniedOf(result);
+      const more = { ...(spent ? { spent } : {}), ...(denied.length > 0 ? { denied } : {}) };
       if (result.is_error !== true) return { ok: true, text, ...more };
       const is = (name: string) => apiError === name || result!.api_error === name;
       let kind: FailureKind = 'error';

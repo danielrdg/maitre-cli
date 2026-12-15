@@ -44,6 +44,16 @@ export interface Config {
   statusLine: boolean;
   // Tell the chef session what its crew reported or asked since its last message.
   news: boolean;
+  improve: {
+    // Let `improve ship` merge a pull request by itself when every gate holds. Off: it opens the pull request and stops.
+    merge: boolean;
+    // Let a chef session start an improvement by itself, and the supervisor ship one when it is approved.
+    auto: boolean;
+    // How many times a group must have happened before auto starts a fix for it.
+    threshold: number;
+    // The most improvements started in seven days, because each costs several sessions.
+    weekly: number;
+  };
 }
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -72,6 +82,7 @@ export const DEFAULTS: Config = {
   },
   statusLine: true,
   news: true,
+  improve: { merge: false, auto: false, threshold: 3, weekly: 1 },
 };
 
 export const configFile = (env: NodeJS.ProcessEnv = process.env): string => join(dirs(env).config, 'config.json');
@@ -137,6 +148,13 @@ export function parseConfig(raw: unknown): { config: Config; warnings: string[] 
   });
   take<boolean>(raw.statusLine, (v) => typeof v === 'boolean', 'statusLine', (v) => (config.statusLine = v));
   take<boolean>(raw.news, (v) => typeof v === 'boolean', 'news', (v) => (config.news = v));
+  take<Record<string, unknown>>(raw.improve, isObject, 'improve', (i) => {
+    take<boolean>(i.merge, (v) => typeof v === 'boolean', 'improve.merge', (v) => (config.improve.merge = v));
+    take<boolean>(i.auto, (v) => typeof v === 'boolean', 'improve.auto', (v) => (config.improve.auto = v));
+    const within = (min: number, max: number) => (v: unknown) => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
+    take<number>(i.threshold, within(1, 1000), 'improve.threshold', (v) => (config.improve.threshold = v));
+    take<number>(i.weekly, within(0, 100), 'improve.weekly', (v) => (config.improve.weekly = v));
+  });
   return { config, warnings };
 }
 

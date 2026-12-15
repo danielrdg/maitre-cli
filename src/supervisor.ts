@@ -5,8 +5,9 @@ import { accountEnv, clearMark, describeMark, markExhausted, marks, priority } f
 import { advance, READ_ONLY, roleOf, rolePrompt, say } from './brigade.js';
 import { commandOf } from './checks.js';
 import { loadConfig } from './config.js';
-import { ahead, archive, BEAT_MS, MAX_TEXT, modelOf, movedPrompt, QUEUED, selfCommand } from './crew.js';
-import { changedFiles, ghPrCheck, pendingWork, type PrCheck } from './git.js';
+import { ahead, archive, BEAT_MS, detach, logFile, MAX_TEXT, modelOf, movedPrompt, QUEUED, selfCommand } from './crew.js';
+import { lacksDependencies, recordFriction, type Event } from './friction.js';
+import { changedFiles, ghPrCheck, git, pendingWork, type PrCheck } from './git.js';
 import { inheritedMcp } from './mcp.js';
 import { childEnv, claudeCommand, killTree } from './proc.js';
 import { isOpen, readRoom, updateRoom, type FailureKind, type Room, type Spend } from './rooms.js';
@@ -23,6 +24,17 @@ export interface SuperviseOpts {
   retryMs?: number;
   idleMs?: number;
   queueMs?: number;
+  // Called with the room when an improvement was approved and improve.auto is on.
+  ship?: (room: string) => void;
+}
+
+// The friction log must never keep a turn from ending.
+function note(room: string, env: NodeJS.ProcessEnv, events: Event[]): void {
+  try {
+    recordFriction(room, events, env);
+  } catch (err) {
+    log(`could not record friction: ${(err as Error).message}`);
+  }
 }
 
 const sleep = (ms: number) => new Promise((f) => setTimeout(f, ms));
@@ -71,7 +83,8 @@ export async function supervise(room: string, env: NodeJS.ProcessEnv = process.e
 }
 
 async function turn(room: string, env: NodeJS.ProcessEnv, tried: Set<string>, o: SuperviseOpts): Promise<void> {
-  const rec = updateRoom(room, () => ({ phase: 'working', activity: undefined }), env);
+  // Any new turn, a follow-up included, may change the work: the approval is of the work as it was.
+  const rec = updateRoom(room, () => ({ phase: 'working', activity: undefined, approval: undefined }), env);
   const { crew } = loadConfig(env, log);
   let outcome: Outcome;
   try {
@@ -86,6 +99,7 @@ async function turn(room: string, env: NodeJS.ProcessEnv, tried: Set<string>, o:
     ? updateRoom(room, (r) => ({ spend: { ...plus(r.spend, spent), by: { ...r.spend?.by, [station]: plus(r.spend?.by[station], spent) } }, ...(outcome.ok ? { retries: undefined } : {}) }), env)
     : updateRoom(room, () => (outcome.ok ? { retries: undefined } : {}), env);
   log(`turn ended: ${outcome.ok ? 'ok' : outcome.kind} ${outcome.text}${spent ? ` ($${spent.usd.toFixed(2)})` : ''}`);
+  note(room, env, [...(outcome.denied ?? []).map((d): Event => ({ kind: 'denied', detail: d.tool, text: d.what ?? '' })), ...(!outcome.ok && outcome.kind === 'stalled' ? [{ kind: 'stalled' as const, detail: '', text: outcome.text }] : [])]);
   if (now.account !== undefined) {
     if (outcome.ok) clearMark(now.account, env);
     else if (outcome.kind === 'usage' || outcome.kind === 'credits') {
@@ -132,12 +146,15 @@ async function turn(room: string, env: NodeJS.ProcessEnv, tried: Set<string>, o:
   if (!outcome.ok) {
     const failure = { kind: outcome.kind, text: outcome.text.slice(0, MAX_TEXT), ...(outcome.resetsAt !== undefined ? { resetsAt: outcome.resetsAt } : {}) };
     updateRoom(room, () => ({ phase: 'failed', failure, claudePid: undefined, activity: undefined }), env);
+    if (outcome.kind !== 'stalled') note(room, env, [{ kind: 'failed', detail: outcome.kind, text: outcome.text }]);
   } else if (now.question !== undefined) {
+    if (lacksDependencies(now.question)) note(room, env, [{ kind: 'asked', detail: 'no-dependencies', text: now.question }]);
     updateRoom(room, () => ({ phase: 'asking', claudePid: undefined, activity: undefined }), env);
   } else if (now.brigade) {
     const step = advance(now, outcome.text, { ...crew.brigade, changed: changedFiles(now) });
     say(room, { role: roleOf(now.brigade.stage), kind: 'pass', text: step.note }, env);
     log(step.note);
+    note(room, env, step.friction ?? []);
     try {
       for (const g of step.learned ?? []) addRule(repoKey(now.worktree!), g, env);
     } catch (err) {
@@ -145,7 +162,20 @@ async function turn(room: string, env: NodeJS.ProcessEnv, tried: Set<string>, o:
       log(`could not save the rules: ${(err as Error).message}`);
     }
     if (step.done === undefined) updateRoom(room, () => ({ ...step.patch, phase: 'starting', claudePid: undefined, activity: undefined }), env);
-    else updateRoom(room, () => ({ ...step.patch, phase: 'reported', report: { at: Date.now(), text: step.done!.slice(0, MAX_TEXT) }, claudePid: undefined, activity: undefined }), env);
+    else {
+      const head = step.approved && now.worktree ? git(now.worktree, ['rev-parse', 'HEAD']) : undefined;
+      if (head && !head.ok) log(`could not read the approved commit: ${head.err}`);
+      const approval = head?.ok ? { approval: { head: head.out, owed: step.owed === true } } : {};
+      updateRoom(room, () => ({ ...step.patch, ...approval, phase: 'reported', report: { at: Date.now(), text: step.done!.slice(0, MAX_TEXT) }, claudePid: undefined, activity: undefined }), env);
+      // Its own process: waiting for CI here would stop the heartbeat.
+      if (step.approved && now.improve && loadConfig(env, log).improve.auto) {
+        try {
+          (o.ship ?? ((r) => void detach(['improve', 'ship', r], logFile(r, env), env)))(room);
+        } catch (err) {
+          log(`could not start improve ship: ${(err as Error).message}`);
+        }
+      }
+    }
   } else {
     // The report does not depend on Claude remembering to send one: its last message stands in.
     const text = now.report?.text ?? outcome.text.slice(0, MAX_TEXT);

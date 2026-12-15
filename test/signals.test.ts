@@ -31,6 +31,20 @@ test('a usage limit carries its reset time', () => {
   assert.ok(!o.ok && o.resetsAt !== undefined && o.resetsAt > 1e12);
 });
 
+test('permission denials are read, and their absence or a bad shape is tolerated', () => {
+  const of = (denials: unknown) => {
+    const r = turnReader();
+    r.feed(JSON.stringify({ type: 'result', is_error: false, result: 'ok', ...(denials === undefined ? {} : { permission_denials: denials }) }));
+    return r.outcome(0);
+  };
+  assert.deepEqual(of([{ tool_name: 'Bash', tool_input: { command: 'curl x' } }, { tool_name: 'Read', tool_input: { file_path: '/a' } }, { tool_name: 'mcp__a__b' }]), {
+    ok: true,
+    text: 'ok',
+    denied: [{ tool: 'Bash', what: 'curl x' }, { tool: 'Read', what: '/a' }, { tool: 'mcp__a__b' }],
+  });
+  for (const bad of [undefined, null, 'denied', {}, [{ tool_input: {} }, 7, null], []]) assert.deepEqual(of(bad), { ok: true, text: 'ok' });
+});
+
 test('error text in a successful answer, a subagent error and no result at all', () => {
   const ok = turnReader();
   ok.feed(JSON.stringify({ type: 'assistant', parent_tool_use_id: 'x', error: 'billing_error', message: { content: [] } }));

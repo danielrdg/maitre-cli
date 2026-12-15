@@ -118,6 +118,8 @@ A mistake found in code the crew wrote becomes a check in that repository, so th
 - To approve, the pass lists each mistake with the file that holds its check, or the reason no machine can check it. If the list is missing, or names a file the work does not touch, the pass is asked once more. What is still owed then is written in the report.
 - The list is kept per repository in `rules.json`, next to `config.json`. Every later commis in that repository gets it in its brief.
 
+Some mistakes are conventions of the repository that no machine can check: a name, a place, something not to do. When the pass lists one as `none: convention, in <AGENTS.md>`, the work also adds one short line to the `AGENTS.md` nearest to the code it touches, if the repository has one and it does not say that already. A mistake that has a check does not go to `AGENTS.md`. A generated `AGENTS.md`, or one that only points elsewhere, is followed to its source. This is in the role files only: maitre-cli does not check it, and it has no code for it.
+
 For a mistake found outside a brigade, in a review, in CI or by you, the chef session is told to add the check and save it. By hand:
 
 ```sh
@@ -129,6 +131,82 @@ maitre-cli rule remove 3
 Without `--guard` a mistake is kept as one that nothing checks yet; saving it again with `--guard` settles it. `--repo <name>` picks another repository.
 
 `maitre-cli` confirms that the named file is part of the work. Whether its check really catches the mistake is the pass's judgement. A `--solo` commis gets the list but has no pass to hold it to this.
+
+## Improving itself
+
+maitre-cli writes down, in code and not by asking a model, each time it got in the way:
+
+- a turn that failed after its retries (the kind and the text);
+- a stall;
+- a brigade that ended NOT approved;
+- an approval that still owed its GUARDS after the pass was asked;
+- a tool call that permissions denied (the `permission_denials` of Claude Code's `result` event);
+- a commis that stopped to ask because its worktree has no installed dependencies (a question that mentions `npm ci`, `node_modules` or a missing install).
+
+Usage limits, credits and sign-in failures are left out: they are about your accounts, not about maitre-cli.
+
+The records are grouped by a signature with no path, id, number, time or name in it, for example `denied:Bash:curl`, `not-approved` or `failed:throttled:api error: request rejected (<n>)`. A command line gives only its program name, and only when that is a plain word. Each group keeps a count, the first and last time, the latest rooms and one short sample.
+
+`friction.json` is in the state directory, next to the rooms. The samples can hold text from private repositories, so the file never leaves your machine.
+
+```sh
+maitre-cli improve        # the groups, most frequent first, and what was already tried for each
+```
+
+### Starting a fix
+
+```sh
+maitre-cli improve run        # a brigade on maitre-cli's own clone, for the most frequent group not tried yet
+maitre-cli improve run 2      # for group 2 of the list
+```
+
+The brigade works on the clone maitre-cli runs from, branched from an up-to-date `origin/main` in its own worktree. Your checkout is not touched: its branch, commits and files stay as they are. If maitre-cli does not run from a git clone with a remote, the command says so and stops. The clone needs `npm ci` first, because the worktree uses its `node_modules`.
+
+The brief names the signature, the count and the sample, and tells the brigade to confirm the defect with a failing test first. If it is not a defect of maitre-cli, the brigade changes nothing and says why. It is told that the failure happened in other work, and that no code, test or commit may carry the sample or a room name.
+
+- One improvement is open at a time.
+- A group is tried once. It comes back only if it happened again after its fix was merged.
+- `improve run` uses `--chef <room>`, or `MAITRE_CLI_ROOM` inside a chef session, like `crew spawn`.
+
+### Shipping it
+
+```sh
+maitre-cli improve ship <room>
+```
+
+It refuses, before running `git push` or `gh`, unless the pass approved the work, the worktree is clean, nothing was committed after the approval, and every mistake has its check or a stated reason. It also refuses when a commit message or an added line mentions a room of the group or repeats a stretch of its sample. Then it pushes the approved commit to a new branch, opens a pull request with `gh`, waits for CI, and merges only when every gate holds. Otherwise the pull request stays open and the output names the gate that failed. Running it again reuses the pull request. A pull request you merged by hand is recorded the next time you run `ship` for that room.
+
+The pull request title and body, and the squash commit, carry only the public part of the signature and the count. For a `failed` or `stalled` group that is the kind, such as `failed:error`, without the text of the message. They never carry the sample or a room name.
+
+The gates, all checked in code (`src/gates.ts`):
+
+1. `improve.merge` is `true` in `config.json`. The default is `false`: with it off, `ship` opens the pull request and stops, without waiting for CI.
+2. Every CI check finished and succeeded, and there is at least one. Pending, failed, skipped and unknown all stop it.
+3. The head commit on GitHub is the one the pass approved. The merge also passes `--match-head-commit`, so a push that arrives meanwhile is refused by GitHub.
+4. The pull request has no unresolved review thread. More than 100 threads, or a failed read, count as unresolved.
+5. The change touches none of the protected files, whether it adds, changes, renames or deletes them.
+
+The protected files always wait for you: `src/checks.ts`, `supervisor.ts`, `brigade.ts`, `crew.ts`, `chef.ts`, `git.ts`, `config.ts`, `accounts.ts`, `account-cli.ts`, `mcp.ts`, `proc.ts`, `gates.ts`, `improve.ts`, `rooms.ts`, `rules.ts`, `friction.ts`, `store.ts` and `cli.ts` in `src/`, the tests of the gates, `improve`, the friction log and the rules, `tsconfig.json`, everything under `roles/`, `.github/`, `.claude/`, `scripts/` and `bin/`, `.mcp.json`, and every `package.json` and `package-lock.json`. The list is in `src/gates.ts`, which is on it.
+
+It never force-pushes, never uses `--admin`, `--auto` or `--no-verify`, never deletes the remote branch and never edits `config.json`. After a merge it fast-forwards the clone and builds it, but only when the clone is on `main` with a clean tree. Otherwise it prints what to run.
+
+### Automatic mode
+
+Off by default. With `"improve": { "auto": true }`:
+
+- When a chef session opens, it starts `improve run` in the background if a group not yet tried has happened at least `improve.threshold` times (default 3) and no improvement is open.
+- When the supervisor of an improvement reports an approved fix, it runs `improve ship` for that room in a separate process, because waiting for CI inside the supervisor would stop its heartbeat.
+- `improve.weekly` (default 1) is the most improvements started in seven days, because each one costs several sessions. The `improve run` you start by hand count toward the week but are never refused by it. `0` turns automatic starts off.
+- Nothing here can keep a session from opening: failures go to `logs/improve.log` in the state directory. Merging still needs `improve.merge`.
+
+Limits:
+
+- Whole files are protected, so a fix in `supervisor.ts`, `brigade.ts`, `crew.ts` or `git.ts` always waits for you. Most fixes will.
+- The merge is a squash into `main`.
+- CI is waited for up to 45 minutes. After that the pull request stays open.
+- The scan for text of the friction log is a heuristic. Text that the fix rewrote in other words passes. Host names and e-mail addresses in a message are not masked in the signature, which is why only its public part may be cited.
+- The remote branch is left in place after a merge.
+- `gh` must be installed and signed in for `ship`.
 
 ## The crew
 
@@ -262,9 +340,12 @@ Set `"statusLine": false` to keep your own. maitre-cli never edits your Claude s
     }
   },
   "statusLine": true,
-  "news": true
+  "news": true,
+  "improve": { "merge": false, "auto": false, "threshold": 3, "weekly": 1 }
 }
 ```
+
+`improve.merge` lets `improve ship` merge by itself when every gate holds. `improve.auto`, `improve.threshold` and `improve.weekly` are explained under "Improving itself".
 
 Rooms, worktrees and logs are kept in `~/.local/state/maitre-cli` on Linux, a `state` folder next to the config on macOS and `%LOCALAPPDATA%\maitre-cli` on Windows. `MAITRE_CLI_HOME` puts everything in one folder.
 
@@ -296,6 +377,7 @@ Checked with the real Claude Code 2.1.346 and a real claude.ai login on Linux, o
 Not verified:
 
 - the news hook inside an interactive chef session;
+- `improve`: `improve ship` has not run against GitHub. What it reads from `gh` (`pr checks`, `pr view` and the review threads) was compared with a real pull request; `gh pr create` and `gh pr merge` with its arguments, and the shape of the items in `permission_denials` (`tool_name` and `tool_input`), were not;
 - a real 429 or overloaded answer being tried again, and whether the session of a turn that failed on its first request can be resumed. Both are covered only by the stand-in;
 - a real stall, and whether stopping Claude also stops a command it was running;
 - the test rules being enough for the real pass to run a project's tests;

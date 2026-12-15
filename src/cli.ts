@@ -1,5 +1,6 @@
 // The command line.
 import { existsSync, readFileSync } from 'node:fs';
+import { parseArgs } from 'node:util';
 import { isAbsolute, join } from 'node:path';
 import { accountCommand } from './account-cli.js';
 import { parse, Usage } from './args.js';
@@ -7,11 +8,14 @@ import { readTalk, type Line } from './brigade.js';
 import { chefName, openChef, runChef } from './chef.js';
 import { loadConfig } from './config.js';
 import { canRunTests, commandOf } from './checks.js';
-import { adopt, answer, archive, ask, crewTree, logFile, news, prune, relink, report, spawnCommis } from './crew.js';
+import { adopt, answer, archive, ask, crewTree, detach, logFile, news, prune, relink, report, spawnCommis } from './crew.js';
 import { pickRepo } from './repos.js';
 import { isOpen, listRooms, readRoom } from './rooms.js';
 import { addRule, removeRule, repoKey, rules, tidyPath } from './rules.js';
+import { frictionGroups, frictionTries } from './friction.js';
 import { git } from './git.js';
+import { autoPick, ship, startImprovement } from './improve.js';
+import { dirs } from './paths.js';
 import { supervise } from './supervisor.js';
 import { clean, lookOf, painter, type Paint } from './theme.js';
 import { money, renderCrew, renderDoctor, ROLE_TONE, statusLine } from './view.js';
@@ -45,6 +49,9 @@ export const USAGE = `maitre-cli: Claude Code agents as a crew
   maitre-cli rule [--repo <name>]                        mistakes found here, and the check that catches each
   maitre-cli rule add "<mistake>" [--guard <file>] [--repo <name>]
   maitre-cli rule remove <number> [--repo <name>]
+  maitre-cli improve                                     where maitre-cli got in the way, most frequent first
+  maitre-cli improve run [<n>] [--chef <room>]           start a brigade on maitre-cli's own clone for one group
+  maitre-cli improve ship <room>                         open the pull request for an approved fix, and merge it only through the gates
   maitre-cli statusline                                  one line for Claude Code's status line
 
 Run by a commis: maitre-cli crew report "<text>", maitre-cli crew ask "<question>"`;
@@ -220,6 +227,12 @@ async function claude(argv: string[], env: NodeJS.ProcessEnv): Promise<number> {
     // Housekeeping never keeps a session from opening.
   }
   const room = openChef(own['--room'] ?? chefName(process.cwd(), env), env, own['--account']);
+  try {
+    // In the background and never in the way: a failure here is in the log of the improvement, not in the session.
+    if (autoPick(env)) detach(['_improve', room.room], join(dirs(env).state, 'logs', 'improve.log'), env);
+  } catch {
+    // Opening a session never fails because of this.
+  }
   return runChef(room, rest, env);
 }
 
@@ -261,6 +274,25 @@ function rule(argv: string[], env: NodeJS.ProcessEnv): number {
   return 0;
 }
 
+const day = (t: number) => new Date(t).toISOString().slice(0, 10);
+
+// What the friction log holds, most frequent first. The text is from other repositories: it is printed here and goes nowhere else.
+function improve(env: NodeJS.ProcessEnv): number {
+  const groups = frictionGroups(env);
+  const tries = frictionTries(env);
+  if (groups.length === 0) print('no friction recorded');
+  groups.forEach((g, i) => {
+    const names = g.rooms.slice(-3).map(clean).join(', ');
+    print(
+      `${i + 1}. ${g.count}× ${clean(g.sig)}`,
+      `   first ${day(g.first)}, last ${day(g.last)}, ${g.rooms.length} room${g.rooms.length === 1 ? '' : 's'} (${names})`,
+      ...(g.sample ? [`   e.g. ${clean(g.sample)}`] : []),
+      ...tries.filter((t) => t.sig === g.sig).map((t) => `   tried: ${clean(t.room)} ${day(t.at)} ${t.mergedAt ? 'merged' : t.result ? clean(t.result) : t.pr ? `PR #${t.pr}` : t.state}`),
+    );
+  });
+  return 0;
+}
+
 export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env): Promise<number> {
   const [cmd, ...rest] = argv;
   switch (cmd) {
@@ -274,6 +306,25 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
       return vocab(rest, env);
     case 'rule':
       return rule(rest, env);
+    case 'improve': {
+      if (rest[0] === 'ship') {
+        if (rest.length !== 2) throw new Usage('improve ship <room>');
+        print(...(await ship(rest[1]!, {}, env)).map(clean));
+        return 0;
+      }
+      if (rest[0] !== 'run') {
+        if (rest.length > 0) throw new Usage('improve | improve run [<n>] [--chef <room>] | improve ship <room>');
+        return improve(env);
+      }
+      const { values, positionals } = parseArgs({ args: rest.slice(1), options: { chef: { type: 'string' } }, allowPositionals: true, strict: true });
+      const n = positionals[0] === undefined ? undefined : Number(positionals[0]);
+      if (positionals.length > 1 || (n !== undefined && !Number.isInteger(n))) throw new Usage('improve run [<n>] [--chef <room>]');
+      const chef = values.chef ?? env.MAITRE_CLI_ROOM;
+      if (!chef) throw new Error('no chef: run this inside maitre-cli claude, or pass --chef <room>');
+      const r = startImprovement({ chef, ...(n !== undefined ? { n } : {}) }, env);
+      print(`started ${r.room} on branch ${r.branch} to fix ${clean(r.improve ?? '')}`, `worktree: ${r.worktree}`, `follow the talk: maitre-cli crew talk ${r.room}`);
+      return 0;
+    }
     case 'statusline': {
       if (!env.MAITRE_CLI_ROOM) return 0;
       try {
@@ -282,6 +333,11 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
       } catch {
         // A status line never fails a session.
       }
+      return 0;
+    }
+    case '_improve': {
+      const r = startImprovement({ chef: rest[0]!, auto: true }, env);
+      print(`started ${r.room} for ${r.improve}`);
       return 0;
     }
     case '_supervise':

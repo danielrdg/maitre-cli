@@ -57,7 +57,7 @@ const sessionId = resume ?? '11111111-1111-4111-8111-111111111111';
 const git = (...a) => spawnSync('git', a, { stdio: 'ignore' });
 const self = join(here, '..', 'bin', 'maitre-cli.js');
 
-if (mode === 'ask' && !resume && (role ?? 'sous-chef') === 'sous-chef') spawnSync(process.execPath, [self, 'crew', 'ask', 'Postgres or SQLite?'], { stdio: 'ignore' });
+if ((mode === 'ask' || mode === 'ask-deps') && !resume && (role ?? 'sous-chef') === 'sous-chef') spawnSync(process.execPath, [self, 'crew', 'ask', mode === 'ask' ? 'Postgres or SQLite?' : 'npm ci is needed in this worktree'], { stdio: 'ignore' });
 if (mode === 'report') spawnSync(process.execPath, [self, 'crew', 'report', 'patched the parser, tests pass'], { stdio: 'ignore' });
 if (mode === 'dirty' || mode === 'commit' || (mode === 'guard' && role === 'cuisinier')) writeFileSync('work.txt', 'half done\n');
 if (mode === 'commit' || (mode === 'guard' && role === 'cuisinier')) {
@@ -95,6 +95,15 @@ for (const line of readFileSync(join(here, 'fixtures', `${fixture}.jsonl`), 'utf
   if (speech && fixture === 'ok' && e.type === 'result') e.result = speech;
   // Not in the captured fixture, which was trimmed: every turn costs a quarter.
   if (e.type === 'result' && fixture === 'ok') Object.assign(e, { total_cost_usd: 0.25, usage: { input_tokens: 100, output_tokens: 20 } });
+  // Tool calls that permissions refused, as the result event lists them.
+  if (e.type === 'result' && mode === 'denied') {
+    e.permission_denials = [
+      { tool_name: 'Bash', tool_input: { command: 'curl https://example.com/1' } },
+      { tool_name: 'Bash', tool_input: { command: 'curl https://example.com/2' } },
+      { tool_name: 'Bash', tool_input: { command: 'TOKEN=s3cr3t ./deploy-acme.sh --prod' } },
+      { tool_name: 'mcp__acme__query', tool_input: {} },
+    ];
+  }
   process.stdout.write(JSON.stringify(e) + '\n');
 }
 process.exitCode = fixture === 'ok' ? 0 : 1;
