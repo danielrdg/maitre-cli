@@ -7,7 +7,7 @@ import { commandOf } from './checks.js';
 import { loadConfig } from './config.js';
 import { ahead, archive, BEAT_MS, MAX_TEXT, modelOf, movedPrompt, QUEUED, selfCommand } from './crew.js';
 import { lacksDependencies, recordFriction, type Event } from './friction.js';
-import { changedFiles, ghPrCheck, pendingWork, type PrCheck } from './git.js';
+import { changedFiles, ghPrCheck, git, pendingWork, type PrCheck } from './git.js';
 import { inheritedMcp } from './mcp.js';
 import { childEnv, claudeCommand, killTree } from './proc.js';
 import { isOpen, readRoom, updateRoom, type FailureKind, type Room, type Spend } from './rooms.js';
@@ -81,7 +81,8 @@ export async function supervise(room: string, env: NodeJS.ProcessEnv = process.e
 }
 
 async function turn(room: string, env: NodeJS.ProcessEnv, tried: Set<string>, o: SuperviseOpts): Promise<void> {
-  const rec = updateRoom(room, () => ({ phase: 'working', activity: undefined }), env);
+  // Any new turn, a follow-up included, may change the work: the approval is of the work as it was.
+  const rec = updateRoom(room, () => ({ phase: 'working', activity: undefined, approval: undefined }), env);
   const { crew } = loadConfig(env, log);
   let outcome: Outcome;
   try {
@@ -159,7 +160,12 @@ async function turn(room: string, env: NodeJS.ProcessEnv, tried: Set<string>, o:
       log(`could not save the rules: ${(err as Error).message}`);
     }
     if (step.done === undefined) updateRoom(room, () => ({ ...step.patch, phase: 'starting', claudePid: undefined, activity: undefined }), env);
-    else updateRoom(room, () => ({ ...step.patch, phase: 'reported', report: { at: Date.now(), text: step.done!.slice(0, MAX_TEXT) }, claudePid: undefined, activity: undefined }), env);
+    else {
+      const head = step.approved && now.worktree ? git(now.worktree, ['rev-parse', 'HEAD']) : undefined;
+      if (head && !head.ok) log(`could not read the approved commit: ${head.err}`);
+      const approval = head?.ok ? { approval: { head: head.out, owed: step.owed === true } } : {};
+      updateRoom(room, () => ({ ...step.patch, ...approval, phase: 'reported', report: { at: Date.now(), text: step.done!.slice(0, MAX_TEXT) }, claudePid: undefined, activity: undefined }), env);
+    }
   } else {
     // The report does not depend on Claude remembering to send one: its last message stands in.
     const text = now.report?.text ?? outcome.text.slice(0, MAX_TEXT);

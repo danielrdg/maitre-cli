@@ -166,6 +166,37 @@ The brief names the signature, the count and the sample, and tells the brigade t
 - A group is tried once. It comes back only if it happened again after its fix was merged.
 - `improve run` uses `--chef <room>`, or `MAITRE_CLI_ROOM` inside a chef session, like `crew spawn`.
 
+### Shipping it
+
+```sh
+maitre-cli improve ship <room>
+```
+
+It refuses, before running `git push` or `gh`, unless the pass approved the work, the worktree is clean, nothing was committed after the approval, and every mistake has its check or a stated reason. It also refuses when a commit message or an added line mentions a room of the group or repeats a stretch of its sample. Then it pushes the approved commit to a new branch, opens a pull request with `gh`, waits for CI, and merges only when every gate holds. Otherwise the pull request stays open and the output names the gate that failed. Running it again reuses the pull request. A pull request you merged by hand is recorded the next time you run `ship` for that room.
+
+The pull request title and body, and the squash commit, carry only the signature and the count. They never carry the sample or a room name.
+
+The gates, all checked in code (`src/gates.ts`):
+
+1. `improve.merge` is `true` in `config.json`. The default is `false`: with it off, `ship` opens the pull request and stops, without waiting for CI.
+2. Every CI check finished and succeeded, and there is at least one. Pending, failed, skipped and unknown all stop it.
+3. The head commit on GitHub is the one the pass approved. The merge also passes `--match-head-commit`, so a push that arrives meanwhile is refused by GitHub.
+4. The pull request has no unresolved review thread. More than 100 threads, or a failed read, count as unresolved.
+5. The change touches none of the protected files, whether it adds, changes, renames or deletes them.
+
+The protected files always wait for you: `src/checks.ts`, `supervisor.ts`, `brigade.ts`, `crew.ts`, `chef.ts`, `git.ts`, `config.ts`, `accounts.ts`, `account-cli.ts`, `mcp.ts`, `proc.ts`, `gates.ts` and `improve.ts` in `src/`, everything under `roles/`, `.github/`, `.claude/`, `scripts/` and `bin/`, `.mcp.json`, and every `package.json` and `package-lock.json`. The list is in `src/gates.ts`, which is on it.
+
+It never force-pushes, never uses `--admin`, `--auto` or `--no-verify`, never deletes the remote branch and never edits `config.json`. After a merge it fast-forwards the clone and builds it, but only when the clone is on `main` with a clean tree. Otherwise it prints what to run.
+
+Limits:
+
+- Whole files are protected, so a fix in `supervisor.ts`, `brigade.ts`, `crew.ts` or `git.ts` always waits for you. Most fixes will.
+- The merge is a squash into `main`.
+- CI is waited for up to 45 minutes. After that the pull request stays open.
+- The scan for text of the friction log is a heuristic. The signature of a `failed` or `stalled` group holds the first 60 characters of a message with paths, numbers and names masked, and that goes into the pull request.
+- The remote branch is left in place after a merge.
+- `gh` must be installed and signed in for `ship`.
+
 ## The crew
 
 | Command | What it does |
@@ -298,7 +329,8 @@ Set `"statusLine": false` to keep your own. maitre-cli never edits your Claude s
     }
   },
   "statusLine": true,
-  "news": true
+  "news": true,
+  "improve": { "merge": false }
 }
 ```
 
@@ -332,6 +364,7 @@ Checked with the real Claude Code 2.1.346 and a real claude.ai login on Linux, o
 Not verified:
 
 - the news hook inside an interactive chef session;
+- `improve`: no real `gh` or GitHub was used, only a stand-in in the tests. These are assumed and not checked: `gh pr checks --json name,bucket` and the value `pass`, `gh pr view --json state,mergedAt,headRefOid`, `gh pr merge --squash --match-head-commit --subject --body`, `gh pr create --base --head --title --body`, the `reviewThreads` of `gh api graphql`, and the shape of the items in `permission_denials` (`tool_name` and `tool_input`);
 - a real 429 or overloaded answer being tried again, and whether the session of a turn that failed on its first request can be resumed. Both are covered only by the stand-in;
 - a real stall, and whether stopping Claude also stops a command it was running;
 - the test rules being enough for the real pass to run a project's tests;

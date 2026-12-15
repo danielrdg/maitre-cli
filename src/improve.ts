@@ -4,11 +4,14 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { byFrequency, changeFriction, type Group, type Try } from './friction.js';
+import { byFrequency, changeFriction, frictionOf, type Group, type Try } from './friction.js';
 import { spawnCommis, startSupervisor, type Start } from './crew.js';
+import { isObject, loadConfig } from './config.js';
+import { earlyGates, mergeGates, type Check } from './gates.js';
 import { git } from './git.js';
 import { findOnPath } from './proc.js';
 import { isOpen, readRoom, updateRoom, type Room } from './rooms.js';
+import { repoKey } from './rules.js';
 
 // Where this program runs from: dist/src/improve.js is two folders below the clone.
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -132,4 +135,147 @@ export function startImprovement(o: StartOpts, env: NodeJS.ProcessEnv = process.
     unreserve();
     throw err;
   }
+}
+
+// ---- ship -----------------------------------------------------------------------------------------------
+
+export interface ShipOpts {
+  clone?: string;
+  run?: Run;
+  // How often CI is looked at, and how long it is waited for.
+  pollMs?: number;
+  waitMs?: number;
+}
+
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const json = (r: Result): unknown => {
+  try {
+    return JSON.parse(r.out);
+  } catch {
+    return undefined;
+  }
+};
+const sleep = (ms: number) => new Promise((f) => setTimeout(f, ms));
+
+// Heuristic: the pull request goes to a public place, and the friction log came from private work.
+// Looks for room names (whole words) and a stretch of the sample in the messages and in the added lines.
+function leaks(worktree: string, base: string, head: string, g: Group | undefined): string | undefined {
+  const messages = git(worktree, ['log', '--format=%B', `${base}..${head}`]);
+  const diff = git(worktree, ['diff', '-U0', `${base}..${head}`]);
+  if (!messages.ok || !diff.ok) return 'the commits could not be read to look for text of the friction log';
+  if (!g) return undefined;
+  const text = [messages.out, ...diff.out.split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++'))].join('\n').toLowerCase();
+  for (const name of g.rooms.filter((n) => n.length >= 5)) if (new RegExp(`(?<![\\w-])${escape(name.toLowerCase())}(?![\\w-])`).test(text)) return `the work mentions the room ${name}`;
+  const sample = g.sample.toLowerCase();
+  for (let i = 0; sample.length >= 24 && i + 24 <= sample.length; i++) if (text.includes(sample.slice(i, i + 24))) return 'the work repeats text of the friction log';
+  if (sample.length >= 8 && sample.length < 24 && text.includes(sample)) return 'the work repeats text of the friction log';
+  return undefined;
+}
+
+const setTry = (env: NodeJS.ProcessEnv, branch: string, edit: Partial<Try>) => changeFriction(env, (f) => void Object.assign(f.tries.find((t) => t.branch === branch) ?? {}, edit));
+
+// After a merge the clone may follow main, but only when that cannot disturb anything.
+function afterMerge(clone: string, run: Run): string[] {
+  const hint = `cd ${clone} && git pull --ff-only && npm run build`;
+  const here = git(clone, ['branch', '--show-current']);
+  const clean = git(clone, ['status', '--porcelain']);
+  if (here.out !== 'main' || !clean.ok || clean.out !== '') return [`the clone is not on main with a clean tree; to use the fix, run: ${hint}`];
+  for (const step of [() => run('git', ['fetch', 'origin', 'main'], clone), () => run('git', ['merge', '--ff-only', 'origin/main'], clone), () => run('build', [], clone)]) {
+    const r = step();
+    if (!r.ok) return [`updating the clone failed (${r.err.split('\n')[0]}); run: ${hint}`];
+  }
+  return ['the clone is on the merged main and built'];
+}
+
+// The pull request, and its merge when every gate holds. A refusal throws; anything else is told in the lines.
+export async function ship(room: string, o: ShipOpts = {}, env: NodeJS.ProcessEnv = process.env): Promise<string[]> {
+  const r = readRoom(room, env);
+  if (!r?.improve) throw new Error(`${room} is not an improvement started by improve run`);
+  const f = frictionOf(env);
+  const t = f.tries.filter((x) => x.room === room && x.sig === r.improve).at(-1);
+  if (!t) throw new Error(`no improvement was recorded for ${room}`);
+  const clone = selfClone(o.clone);
+  const run = o.run ?? defaultRun;
+  const g = f.groups[t.sig];
+  const lines: string[] = [];
+  const done = (result: string, ...more: string[]) => {
+    setTry(env, t.branch, { result });
+    return [...lines, result, ...more];
+  };
+  const repo = repoKey(clone);
+  const view = (n: number) => {
+    const v = json(run('gh', ['pr', 'view', String(n), '-R', repo, '--json', 'state,mergedAt,headRefOid'], clone));
+    return isObject(v) ? { state: String(v.state), mergedAt: typeof v.mergedAt === 'string' ? Date.parse(v.mergedAt) : NaN, head: String(v.headRefOid ?? '') } : undefined;
+  };
+
+  let n = t.pr;
+  let approved = t.head;
+  if (n !== undefined) {
+    const v = view(n);
+    if (v?.state === 'MERGED') {
+      setTry(env, t.branch, { mergedAt: Number.isFinite(v.mergedAt) ? v.mergedAt : Date.now(), result: 'merged' });
+      return [`PR #${n} is merged`, ...afterMerge(clone, run)];
+    }
+    if (v?.state === 'CLOSED') return done(`PR #${n} was closed without merging`);
+  } else {
+    if (r.phase !== 'reported' && r.phase !== 'napping') throw new Error(`${room} has not reported yet (${r.phase})`);
+    if (!r.approval) throw new Error(`the pass has not approved the work of ${room}`);
+    if (r.approval.owed) throw new Error(`the pass approved ${room} but a mistake still has no check or reason; see its report`);
+    if (!r.worktree || !existsSync(r.worktree) || !r.base) throw new Error(`the worktree of ${room} is gone`);
+    if (git(r.worktree, ['rev-parse', 'HEAD']).out !== r.approval.head) throw new Error(`${room} has a commit that the pass did not approve`);
+    if (git(r.worktree, ['status', '--porcelain']).out !== '') throw new Error(`the worktree of ${room} is not clean`);
+    if (git(r.worktree, ['rev-list', '--count', `${r.base}..HEAD`]).out === '0') return done('nothing to ship: no change');
+    const leak = leaks(r.worktree, r.base, r.approval.head, g);
+    if (leak) throw new Error(`not shipped: ${leak}. Remove it from the commits, or discard them`);
+    approved = r.approval.head;
+    const pushed = run('git', ['push', 'origin', `${approved}:refs/heads/${t.branch}`], clone);
+    if (!pushed.ok) return done(`push failed: ${pushed.err.split('\n')[0]}`);
+    const title = `fix: ${t.sig}`;
+    const body = `Fixes the friction group \`${t.sig}\`, seen ${g?.count ?? 0} times.\n\nOpened by \`maitre-cli improve ship\`. It is merged by itself only when every gate holds; otherwise it waits for review.`;
+    const made = run('gh', ['pr', 'create', '-R', repo, '--base', 'main', '--head', t.branch, '--title', title, '--body', body], clone);
+    n = Number(/\/pull\/(\d+)/.exec(made.out)?.[1]);
+    if (!made.ok || !Number.isInteger(n)) return done(`could not open the pull request: ${made.err.split('\n')[0] || made.out}`);
+    setTry(env, t.branch, { pr: n, head: approved });
+    lines.push(`opened PR #${n}: ${made.out}`);
+  }
+  if (!approved) return done(`PR #${n} has no recorded approval; review it yourself`);
+
+  // The merge base after a fresh fetch; a failed fetch leaves the last known main, which gives the same files.
+  run('git', ['fetch', 'origin', 'main'], clone);
+  const base = git(clone, ['merge-base', 'origin/main', approved]);
+  const diff = git(clone, ['-c', 'core.quotePath=false', 'diff', '-z', '--name-only', '--no-renames', base.out, approved]);
+  const files = base.ok && diff.ok ? diff.out.split('\0').filter(Boolean) : ['(the changed files could not be read)'];
+  const merge = loadConfig(env, () => {}).improve.merge;
+  const gh = view(n!);
+  const early = earlyGates({ merge, head: gh?.head ?? '', approved, files });
+  if (early.length > 0) return done(`PR #${n} left open: ${early.join('; ')}`);
+
+  const waitMs = o.waitMs ?? 45 * 60_000;
+  const pollMs = o.pollMs ?? 30_000;
+  const started = Date.now();
+  let checks: Check[] = [];
+  for (;;) {
+    const c = run('gh', ['pr', 'checks', String(n), '-R', repo, '--json', 'name,bucket'], clone);
+    // gh exits 1 or 8 while checks fail or wait, and still prints them.
+    const v = json(c);
+    checks = Array.isArray(v) ? v.filter(isObject).map((x) => ({ name: String(x.name), bucket: String(x.bucket) })) : /no checks/i.test(c.err) ? [] : [{ name: 'checks', bucket: 'pending' }];
+    const waiting = checks.some((x) => x.bucket === 'pending') || (checks.length === 0 && Date.now() - started < Math.min(waitMs, 5 * pollMs));
+    if (!waiting || Date.now() - started >= waitMs) break;
+    await sleep(pollMs);
+  }
+  const [owner, name] = repo.split('/');
+  const q = 'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){nodes{isResolved} pageInfo{hasNextPage}}}}}';
+  const tv = json(run('gh', ['api', 'graphql', '--raw-field', `query=${q}`, '--raw-field', `owner=${owner}`, '--raw-field', `name=${name}`, '--field', `number=${n}`], clone));
+  const threads = isObject(tv) && isObject(tv.data) && isObject(tv.data.repository) && isObject(tv.data.repository.pullRequest) ? tv.data.repository.pullRequest.reviewThreads : undefined;
+  const unresolved = isObject(threads) && Array.isArray(threads.nodes) && isObject(threads.pageInfo) && threads.pageInfo.hasNextPage === false ? threads.nodes.filter((x) => isObject(x) && x.isResolved !== true).length : 'unknown';
+  // The head is read again: a push while CI ran must not be merged on the strength of the old run.
+  const failed = mergeGates({ merge, checks, head: view(n!)?.head ?? '', approved, unresolved, files });
+  if (failed.length > 0) return done(`PR #${n} left open: ${failed.join('; ')}`);
+
+  const title = `fix: ${t.sig}`;
+  const body = `Fixes the friction group \`${t.sig}\`, seen ${g?.count ?? 0} times.\n\nMerged by \`maitre-cli improve ship\` after every gate held.`;
+  const merged = run('gh', ['pr', 'merge', String(n), '-R', repo, '--squash', '--match-head-commit', approved, '--subject', `${title} (#${n})`, '--body', body], clone);
+  if (!merged.ok) return done(`PR #${n} left open: the merge was refused (${merged.err.split('\n')[0]})`);
+  setTry(env, t.branch, { mergedAt: Date.now(), result: 'merged' });
+  return [...lines, `merged PR #${n}`, ...afterMerge(clone, run)];
 }

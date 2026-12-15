@@ -64,6 +64,8 @@ export interface Room {
   brigade?: Brigade;
   // The friction signature this commis is trying to fix in maitre-cli itself.
   improve?: string;
+  // What the pass approved: the commit, and whether a check is still owed. Cleared when a new turn starts.
+  approval?: { head: string; owed: boolean };
 }
 
 export function assertName(name: string): string {

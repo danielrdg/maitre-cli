@@ -14,7 +14,7 @@ import { isOpen, listRooms, readRoom } from './rooms.js';
 import { addRule, removeRule, repoKey, rules, tidyPath } from './rules.js';
 import { frictionGroups, frictionTries } from './friction.js';
 import { git } from './git.js';
-import { startImprovement } from './improve.js';
+import { ship, startImprovement } from './improve.js';
 import { supervise } from './supervisor.js';
 import { clean, lookOf, painter, type Paint } from './theme.js';
 import { money, renderCrew, renderDoctor, ROLE_TONE, statusLine } from './view.js';
@@ -50,6 +50,7 @@ export const USAGE = `maitre-cli: Claude Code agents as a crew
   maitre-cli rule remove <number> [--repo <name>]
   maitre-cli improve                                     where maitre-cli got in the way, most frequent first
   maitre-cli improve run [<n>] [--chef <room>]           start a brigade on maitre-cli's own clone for one group
+  maitre-cli improve ship <room>                         open the pull request for an approved fix, and merge it only through the gates
   maitre-cli statusline                              one line for Claude Code's status line
 
 Run by a commis: maitre-cli crew report "<text>", maitre-cli crew ask "<question>"`;
@@ -299,8 +300,13 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
     case 'rule':
       return rule(rest, env);
     case 'improve': {
+      if (rest[0] === 'ship') {
+        if (rest.length !== 2) throw new Usage('improve ship <room>');
+        print(...(await ship(rest[1]!, {}, env)).map(clean));
+        return 0;
+      }
       if (rest[0] !== 'run') {
-        if (rest.length > 0) throw new Usage('improve | improve run [<n>] [--chef <room>]');
+        if (rest.length > 0) throw new Usage('improve | improve run [<n>] [--chef <room>] | improve ship <room>');
         return improve(env);
       }
       const { values, positionals } = parseArgs({ args: rest.slice(1), options: { chef: { type: 'string' } }, allowPositionals: true, strict: true });

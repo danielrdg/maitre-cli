@@ -294,7 +294,7 @@ export function answer(room: string, text: string, env: NodeJS.ProcessEnv = proc
   const sessionId = follow ? r.brigade!.sessions.cuisinier : r.sessionId;
   const prompt = sessionId ? text : `${r.brief}\n\nFrom the user: ${text}`;
   const brigade = follow ? { brigade: { ...r.brigade!, stage: 'cook' as const, round: 0 } } : {};
-  updateRoom(room, () => ({ prompt, sessionId, ...brigade, phase: 'starting', question: undefined, report: undefined, failure: undefined, napReason: undefined, supervisor: undefined, retries: undefined, activity: undefined }), env);
+  updateRoom(room, () => ({ prompt, sessionId, ...brigade, phase: 'starting', question: undefined, report: undefined, failure: undefined, napReason: undefined, supervisor: undefined, retries: undefined, activity: undefined, approval: undefined }), env);
   start(room, env);
 }
 

@@ -2,30 +2,34 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { openChef } from '../src/chef.js';
-import { archive } from '../src/crew.js';
+import { answer, archive, spawnCommis } from '../src/crew.js';
+import { supervise } from '../src/supervisor.js';
+import { updateRoom, readRoom } from '../src/rooms.js';
 import { changeFriction, frictionOf, recordFriction } from '../src/friction.js';
 import { git } from '../src/git.js';
-import { defaultRun, eligible, improveBrief, selfClone, startImprovement, type Run } from '../src/improve.js';
+import { defaultRun, eligible, improveBrief, selfClone, ship, startImprovement, type Run } from '../src/improve.js';
 import { sandbox, type Sandbox } from './sandbox.js';
 
 const noStart = () => {};
 
 // A clone of maitre-cli: its origin is a bare repository on this machine, it has an installed compiler
 // (a stand-in), and its checkout is on main.
-function setup(chef = 'app'): { s: Sandbox; calls: string[][]; run: Run; origin: string } {
+function setup(chef = 'app', merge = false): { s: Sandbox; calls: string[][]; run: Run; origin: string } {
   const s = sandbox();
   const origin = join(s.home, '..', 'origin.git');
   mkdirSync(join(s.repo, 'node_modules', 'typescript', 'bin'), { recursive: true });
   writeFileSync(join(s.repo, 'node_modules', 'typescript', 'bin', 'tsc'), '// stand-in\n');
   writeFileSync(join(s.repo, '.gitignore'), 'node_modules/\n');
-  s.git('add', '.gitignore');
+  mkdirSync(join(s.repo, 'src'));
+  writeFileSync(join(s.repo, 'src', 'checks.ts'), 'export {};\n');
+  s.git('add', '.gitignore', 'src');
   s.git('commit', '-q', '-m', 'ignore');
   git(s.repo, ['init', '-q', '--bare', origin]);
   s.git('remote', 'add', 'origin', origin);
   s.git('push', '-q', 'origin', 'main');
-  s.config({ crew: { coolMinutes: 0 } });
+  s.config({ crew: { coolMinutes: 0 }, improve: { merge } });
   openChef(chef, s.env);
   const calls: string[][] = [];
   const run: Run = (cmd, args, cwd) => {
@@ -150,6 +154,248 @@ test('without installed dependencies or with a failed fetch, nothing is reserved
     rmSync(join(s.repo, 'node_modules'), { recursive: true });
     assert.throws(() => startImprovement({ chef: 'app', clone: s.repo, run, start: noStart }, s.env), /run npm ci in/);
     assert.deepEqual(frictionOf(s.env).tries, []);
+  } finally {
+    s.done();
+  }
+});
+
+// ---- ship -----------------------------------------------------------------------------------------------
+
+const SAMPLE = 'curl https://private.example/very/long/path?token=abc';
+const commit = (wt: string, message: string, files: Record<string, string | null>) => {
+  for (const [f, text] of Object.entries(files)) {
+    if (text === null) git(wt, ['rm', '-q', f]);
+    else {
+      mkdirSync(dirname(join(wt, f)), { recursive: true });
+      writeFileSync(join(wt, f), text);
+      git(wt, ['add', f]);
+    }
+  }
+  const made = git(wt, ['-c', 'user.name=t', '-c', 'user.email=t@e.x', 'commit', '-q', '-m', message]);
+  assert.ok(made.ok, made.err);
+  return git(wt, ['rev-parse', 'HEAD']).out;
+};
+
+// What gh would answer. Everything else goes to the real git, against the local origin.
+function fakeGh(calls: string[][]) {
+  const gh = { state: 'OPEN', head: undefined as string | undefined, checks: [{ name: 'test', bucket: 'pass' }] as { name: string; bucket: string }[], threads: [] as { isResolved: boolean }[], more: false, mergedAt: '2026-12-15T12:00:00Z' };
+  const run: Run = (cmd, args, cwd) => {
+    calls.push([cmd, ...args]);
+    if (cmd === 'build') return { ok: true, out: '', err: '' };
+    if (cmd === 'git') return defaultRun(cmd, args, cwd);
+    const pushed = calls.find((c) => c[0] === 'git' && c[1] === 'push')?.[3]?.split(':')[0];
+    const out = (v: unknown, ok = true) => ({ ok, out: JSON.stringify(v), err: '' });
+    if (args[1] === 'create') return { ok: true, out: 'https://github.com/o/r/pull/7', err: '' };
+    if (args[1] === 'view') return out({ state: gh.state, mergedAt: gh.state === 'MERGED' ? gh.mergedAt : null, headRefOid: gh.head ?? pushed });
+    // gh exits 1 while a check fails or waits, and prints them all the same.
+    if (args[1] === 'checks') return out(gh.checks, false);
+    if (args[0] === 'api') return out({ data: { repository: { pullRequest: { reviewThreads: { nodes: gh.threads, pageInfo: { hasNextPage: gh.more } } } } } });
+    return { ok: true, out: '', err: '' };
+  };
+  return { gh, run };
+}
+
+// A finished fix: one commit in the worktree, approved by the pass.
+function approved(merge: boolean, files: Record<string, string | null> = { 'src/view.ts': 'export const v = 1;\n' }, message = 'fix: stalled', group = 'acme-billing-job') {
+  const t = setup('app', merge);
+  recordFriction(group, [{ kind: 'denied', detail: 'Bash', text: SAMPLE }], t.s.env);
+  const calls: string[][] = [];
+  const f = fakeGh(calls);
+  const r = startImprovement({ chef: 'app', clone: t.s.repo, run: f.run, start: noStart }, t.s.env);
+  calls.length = 0;
+  const head = commit(r.worktree!, message, files);
+  updateRoom(r.room, () => ({ phase: 'reported', report: { at: Date.now(), text: 'Approved' }, approval: { head, owed: false } }), t.s.env);
+  const shipIt = () => ship(r.room, { clone: t.s.repo, run: f.run, pollMs: 1, waitMs: 20 }, t.s.env);
+  return { ...t, ...f, r, head, calls, shipIt };
+}
+
+const refused = async (what: string, change: (a: ReturnType<typeof approved>) => void, message: RegExp, files?: Record<string, string | null>, commitMessage?: string) => {
+  const a = approved(false, files, commitMessage);
+  try {
+    change(a);
+    await assert.rejects(a.shipIt(), message, what);
+    assert.deepEqual(a.calls, [], `${what}: nothing was run`);
+  } finally {
+    a.s.done();
+  }
+};
+
+test('ship refuses, before running anything, work that is not approved, dirty, owing or changed', async () => {
+  await refused('not approved', (a) => updateRoom(a.r.room, () => ({ approval: undefined }), a.s.env), /has not approved/);
+  await refused('owing', (a) => updateRoom(a.r.room, () => ({ approval: { head: a.head, owed: true } }), a.s.env), /still has no check/);
+  await refused('still at work', (a) => updateRoom(a.r.room, () => ({ phase: 'working' }), a.s.env), /has not reported/);
+  await refused('dirty', (a) => writeFileSync(join(a.r.worktree!, 'x.txt'), 'x'), /not clean/);
+  await refused('commit after the approval', (a) => commit(a.r.worktree!, 'more', { 'y.txt': 'y' }), /did not approve/);
+});
+
+test('ship refuses text of the friction log in a message, a file, or a room name', async () => {
+  await refused('sample in a message', () => {}, /friction log/, undefined, `fix: ${SAMPLE.slice(5, 40)}`);
+  await refused('sample in a file', () => {}, /friction log/, { 'src/view.ts': `// ${SAMPLE.slice(3, 40)}\n` });
+  await refused('room in a file', () => {}, /room acme-billing-job/, { 'src/view.ts': '// see acme-billing-job\n' });
+});
+
+test('ship has nothing to ship when the brigade changed nothing', async () => {
+  const t = setup('app');
+  try {
+    recordFriction('app-a', [{ kind: 'stalled', detail: '', text: SAMPLE }], t.s.env);
+    const calls: string[][] = [];
+    const f = fakeGh(calls);
+    const r = startImprovement({ chef: 'app', clone: t.s.repo, run: f.run, start: noStart }, t.s.env);
+    calls.length = 0;
+    const head = git(r.worktree!, ['rev-parse', 'HEAD']).out;
+    updateRoom(r.room, () => ({ phase: 'reported', approval: { head, owed: false } }), t.s.env);
+    assert.match((await ship(r.room, { clone: t.s.repo, run: f.run }, t.s.env)).join('\n'), /nothing to ship: no change/);
+    assert.equal(frictionOf(t.s.env).tries[0]!.result, 'nothing to ship: no change');
+    assert.deepEqual(calls, []);
+  } finally {
+    t.s.done();
+  }
+});
+
+test('ship pushes what the pass approved and merges it when every gate holds', async () => {
+  const a = approved(true);
+  try {
+    const before = readFileSync(join(a.s.home, 'config.json'));
+    const lines = await a.shipIt();
+    const t = frictionOf(a.s.env).tries[0]!;
+    assert.deepEqual(a.calls.find((c) => c[1] === 'push'), ['git', 'push', 'origin', `${a.head}:refs/heads/${t.branch}`]);
+    const merge = a.calls.find((c) => c[1] === 'pr' && c[2] === 'merge')!;
+    assert.deepEqual(merge.slice(merge.indexOf('--squash'), merge.indexOf('--subject')), ['--squash', '--match-head-commit', a.head]);
+    assert.match(lines.join('\n'), /merged PR #7/);
+    assert.equal(t.result, 'merged');
+    assert.equal(t.pr, 7);
+    assert.ok(t.mergedAt);
+    // The clone is on main and clean: it follows main and builds.
+    assert.ok(a.calls.some((c) => c.join(' ') === 'git merge --ff-only origin/main'));
+    assert.ok(a.calls.some((c) => c[0] === 'build'));
+    assert.deepEqual(readFileSync(join(a.s.home, 'config.json')), before);
+    assert.match(a.calls.find((c) => c[2] === 'create')!.join(' '), /seen 1 times/);
+    // Nothing forced, skipped or bypassed, and nothing of the log in what goes to GitHub.
+    for (const c of a.calls) {
+      for (const bad of ['--force', '-f', '--admin', '--no-verify', '--auto', '--delete-branch']) assert.ok(!c.includes(bad), `${bad} in ${c.join(' ')}`);
+      assert.ok(!c.some((x) => x.startsWith('+')), c.join(' '));
+    }
+    const sent = JSON.stringify(a.calls.filter((c) => c[0] === 'gh' && c[1] === 'pr' && (c[2] === 'create' || c[2] === 'merge')));
+    assert.doesNotMatch(sent, /private\.example|token|acme-billing-job/);
+    assert.match(sent, /fix: denied:Bash:curl \(#7\)/);
+  } finally {
+    a.s.done();
+  }
+});
+
+test('with improve.merge off the pull request is opened and left, without waiting for CI', async () => {
+  const a = approved(false);
+  try {
+    assert.match((await a.shipIt()).join('\n'), /PR #7 left open: improve\.merge/);
+    assert.ok(a.calls.some((c) => c[2] === 'create'));
+    assert.ok(!a.calls.some((c) => c[2] === 'checks' || c[2] === 'merge'));
+    // Run again: the same pull request, no new push or create.
+    a.calls.length = 0;
+    await a.shipIt();
+    assert.ok(!a.calls.some((c) => c[1] === 'push' || c[2] === 'create'));
+  } finally {
+    a.s.done();
+  }
+});
+
+test('a new commit on GitHub, a protected file or an open thread each keep the merge from happening', async () => {
+  const cases: [string, (a: ReturnType<typeof approved>) => void, RegExp, Record<string, string | null>?][] = [
+    ['head moved', (a) => (a.gh.head = 'f'.repeat(40)), /head: GitHub has ffff/],
+    ['protected file deleted', () => {}, /protected files: src\/checks\.ts/, { 'src/checks.ts': null }],
+    ['protected file added', () => {}, /protected files: .github\/workflows\/tëst\.yml/, { '.github/workflows/tëst.yml': 'on: push\n' }],
+    ['a check failed', (a) => (a.gh.checks = [{ name: 'test', bucket: 'fail' }]), /checks: 1 not succeeded/],
+    ['no check at all', (a) => (a.gh.checks = []), /checks: the pull request has none/],
+    ['an open thread', (a) => (a.gh.threads = [{ isResolved: true }, { isResolved: false }]), /1 unresolved/],
+    ['more threads than were read', (a) => (a.gh.more = true), /could not read them all/],
+  ];
+  for (const [what, change, message, files] of cases) {
+    const a = approved(true, files);
+    try {
+      change(a);
+      const out = (await a.shipIt()).join('\n');
+      assert.match(out, message, what);
+      assert.ok(!a.calls.some((c) => c[2] === 'merge'), `${what}: merged`);
+    } finally {
+      a.s.done();
+    }
+  }
+});
+
+test('a pull request merged by hand is recorded by the next ship, and the group may come back', async () => {
+  const a = approved(false);
+  try {
+    await a.shipIt();
+    archive(a.r.room, { discard: true }, a.s.env);
+    a.gh.state = 'MERGED';
+    a.gh.mergedAt = new Date(Date.now() + 100).toISOString();
+    assert.match((await a.shipIt()).join('\n'), /PR #7 is merged/);
+    const [t] = frictionOf(a.s.env).tries;
+    assert.equal(t!.mergedAt, Date.parse(a.gh.mergedAt));
+    assert.equal(eligible(Object.values(frictionOf(a.s.env).groups)[0]!, frictionOf(a.s.env).tries), false);
+    await new Promise((f) => setTimeout(f, 150));
+    recordFriction('app-a', [{ kind: 'stalled', detail: '', text: SAMPLE }], a.s.env);
+    assert.equal(eligible(Object.values(frictionOf(a.s.env).groups)[0]!, frictionOf(a.s.env).tries), true);
+  } finally {
+    a.s.done();
+  }
+});
+
+test('after a merge the clone is left alone unless it is on main and clean, and the output says what to run', async () => {
+  const other = approved(true);
+  try {
+    other.s.git('checkout', '-q', '-b', 'mine');
+    const out = (await other.shipIt()).join('\n');
+    assert.ok(!other.calls.some((c) => c[0] === 'build' || c[2] === '--ff-only'));
+    assert.match(out, /git pull --ff-only && npm run build/);
+  } finally {
+    other.s.done();
+  }
+  const dirty = approved(true);
+  try {
+    writeFileSync(join(dirty.s.repo, 'dirty.txt'), 'x');
+    const out = (await dirty.shipIt()).join('\n');
+    assert.ok(!dirty.calls.some((c) => c[0] === 'build'));
+    assert.match(out, /git pull --ff-only && npm run build/);
+  } finally {
+    dirty.s.done();
+  }
+});
+
+test('a follow-up to a finished commis takes its approval back', () => {
+  const t = setup();
+  try {
+    recordFriction('app-a', [{ kind: 'stalled', detail: '', text: SAMPLE }], t.s.env);
+    const r = startImprovement({ chef: 'app', clone: t.s.repo, run: t.run, start: noStart }, t.s.env);
+    updateRoom(r.room, () => ({ phase: 'reported', approval: { head: 'a'.repeat(40), owed: false } }), t.s.env);
+    answer(r.room, 'one more thing', t.s.env, noStart);
+    assert.equal(readRoom(r.room, t.s.env)!.approval, undefined);
+  } finally {
+    t.s.done();
+  }
+});
+
+test('the pass approving at the end of a brigade leaves its commit and what it still owes', async () => {
+  for (const [mode, owed] of [['ok', false], ['guard-forgotten', true]] as const) {
+    const s = sandbox();
+    try {
+      s.config({ crew: { coolMinutes: 0 } });
+      openChef('app', s.env);
+      const r = spawnCommis({ chef: 'app', name: 'job', brief: `[fake:${mode}] go`, cwd: s.repo, brigade: true }, s.env, noStart);
+      await supervise(r.room, s.env, { prCheck: () => ({ open: [] }) });
+      const after = readRoom(r.room, s.env)!;
+      assert.deepEqual(after.approval, { head: r.base, owed });
+    } finally {
+      s.done();
+    }
+  }
+  // Not approved: nothing to ship.
+  const s = sandbox();
+  try {
+    s.config({ crew: { coolMinutes: 0 } });
+    openChef('app', s.env);
+    const r = spawnCommis({ chef: 'app', name: 'job', brief: '[fake:reject-always] go', cwd: s.repo, brigade: true }, s.env, noStart);
+    await supervise(r.room, s.env, { prCheck: () => ({ open: [] }) });
+    assert.equal(readRoom(r.room, s.env)!.approval, undefined);
   } finally {
     s.done();
   }

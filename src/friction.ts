@@ -31,6 +31,8 @@ export interface Try {
   sig: string;
   room: string;
   branch: string;
+  // The commit the pass approved and that was pushed.
+  head?: string;
   at: number;
   state: 'starting' | 'running';
   pr?: number;

@@ -44,6 +44,10 @@ export interface Config {
   statusLine: boolean;
   // Tell the chef session what its crew reported or asked since its last message.
   news: boolean;
+  improve: {
+    // Let `improve ship` merge a pull request by itself when every gate holds. Off: it opens the pull request and stops.
+    merge: boolean;
+  };
 }
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -72,6 +76,7 @@ export const DEFAULTS: Config = {
   },
   statusLine: true,
   news: true,
+  improve: { merge: false },
 };
 
 export const configFile = (env: NodeJS.ProcessEnv = process.env): string => join(dirs(env).config, 'config.json');
@@ -137,6 +142,9 @@ export function parseConfig(raw: unknown): { config: Config; warnings: string[] 
   });
   take<boolean>(raw.statusLine, (v) => typeof v === 'boolean', 'statusLine', (v) => (config.statusLine = v));
   take<boolean>(raw.news, (v) => typeof v === 'boolean', 'news', (v) => (config.news = v));
+  take<Record<string, unknown>>(raw.improve, isObject, 'improve', (i) => {
+    take<boolean>(i.merge, (v) => typeof v === 'boolean', 'improve.merge', (v) => (config.improve.merge = v));
+  });
   return { config, warnings };
 }
 
