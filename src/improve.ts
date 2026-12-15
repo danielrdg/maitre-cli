@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { byFrequency, changeFriction, frictionOf, type Friction, type Group, type Try } from './friction.js';
+import { byFrequency, changeFriction, frictionOf, publicSig, type Friction, type Group, type Try } from './friction.js';
 import { archive, spawnCommis, startSupervisor, type Start } from './crew.js';
 import { isObject, loadConfig } from './config.js';
 import { earlyGates, mergeGates, type Check } from './gates.js';
@@ -62,7 +62,7 @@ export function improveBrief(g: Group): string {
     '1. Confirm the defect in the code first: find what caused it and write a test that fails because of it.',
     '2. If it is not a defect of maitre-cli (an account out of credit, a mistake in the other project, a one-off), change nothing: make no commit, and say why in your report.',
     '3. Otherwise make the smallest fix that makes the test pass, in the style of the code around it.',
-    '4. Neither code, tests nor commit messages may contain the sample or the name of any room: use invented text. A commit may cite only the signature and the count.',
+    `4. Neither code, tests nor commit messages may contain the sample or the name of any room: use invented text. A commit may cite only \`${publicSig(g.sig)}\` and the count.`,
     '5. Do not push and do not open a pull request.',
   ].join('\n');
 }
@@ -183,8 +183,8 @@ function leaks(worktree: string, base: string, head: string, g: Group | undefine
   const diff = git(worktree, ['diff', '-U0', `${base}..${head}`]);
   if (!messages.ok || !diff.ok) return 'the commits could not be read to look for text of the friction log';
   if (!g) return undefined;
-  // The signature may be cited: the pull request title carries it. Only what goes beyond it counts.
-  const text = [messages.out, ...diff.out.split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++'))].join('\n').toLowerCase().replaceAll(sig.toLowerCase(), '');
+  // The public part of the signature may be cited: the pull request title carries it. Only what goes beyond it counts.
+  const text = [messages.out, ...diff.out.split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++'))].join('\n').toLowerCase().replaceAll(publicSig(sig).toLowerCase(), '');
   for (const name of g.rooms.filter((n) => n.length >= 5)) if (new RegExp(`(?<![\\w-])${escape(name.toLowerCase())}(?![\\w-])`).test(text)) return `the work mentions the room ${name}`;
   const sample = g.sample.toLowerCase();
   for (let i = 0; sample.length >= 24 && i + 24 <= sample.length; i++) if (text.includes(sample.slice(i, i + 24))) return 'the work repeats text of the friction log';
@@ -258,8 +258,8 @@ export async function ship(room: string, o: ShipOpts = {}, env: NodeJS.ProcessEn
     }
   }
   if (n === undefined) {
-    const title = `fix: ${t.sig}`;
-    const body = `Fixes the friction group \`${t.sig}\`, seen ${g?.count ?? 0} times.\n\nOpened by \`maitre-cli improve ship\`. It is merged by itself only when every gate holds; otherwise it waits for review.`;
+    const title = `fix: ${publicSig(t.sig)}`;
+    const body = `Fixes the friction group \`${publicSig(t.sig)}\`, seen ${g?.count ?? 0} times.\n\nOpened by \`maitre-cli improve ship\`. It is merged by itself only when every gate holds; otherwise it waits for review.`;
     const made = run('gh', ['pr', 'create', '-R', repo, '--base', 'main', '--head', t.branch, '--title', title, '--body', body], clone);
     n = Number(/\/pull\/(\d+)/.exec(made.out)?.[1]);
     if (!made.ok || !Number.isInteger(n)) return done(`could not open the pull request: ${made.err.split('\n')[0] || made.out}`);
@@ -299,8 +299,8 @@ export async function ship(room: string, o: ShipOpts = {}, env: NodeJS.ProcessEn
   const failed = mergeGates({ merge, checks, head: view(n!)?.head ?? '', approved, unresolved, files });
   if (failed.length > 0) return done(`PR #${n} left open: ${failed.join('; ')}`);
 
-  const title = `fix: ${t.sig}`;
-  const body = `Fixes the friction group \`${t.sig}\`, seen ${g?.count ?? 0} times.\n\nMerged by \`maitre-cli improve ship\` after every gate held.`;
+  const title = `fix: ${publicSig(t.sig)}`;
+  const body = `Fixes the friction group \`${publicSig(t.sig)}\`, seen ${g?.count ?? 0} times.\n\nMerged by \`maitre-cli improve ship\` after every gate held.`;
   const merged = run('gh', ['pr', 'merge', String(n), '-R', repo, '--squash', '--match-head-commit', approved, '--subject', `${title} (#${n})`, '--body', body], clone);
   if (!merged.ok) return done(`PR #${n} left open: the merge was refused (${merged.err.split('\n')[0]})`);
   setTry(env, t.branch, { mergedAt: Date.now(), result: 'merged' });

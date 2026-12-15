@@ -35,8 +35,8 @@ for (const [what, change, message] of alone) {
 
 test('protected files are found by their path, however it is written', () => {
   const hit = (f: string) => assert.deepEqual(protectedHits([f]), [f], f);
-  for (const f of ['src/checks.ts', 'src/gates.ts', 'roles/x.md', '.github/workflows/test.yml', '.claude/settings.json', '.mcp.json', 'package.json', 'terminal/package-lock.json', 'SRC\\Supervisor.ts', './src/config.ts', '.github/workflows/tëst.yml']) hit(f);
-  assert.deepEqual(protectedHits(['src/view.ts', 'README.md', 'test/gates.test.ts', 'terminal/src/view.ts']), []);
+  for (const f of ['src/checks.ts', 'src/gates.ts', 'roles/x.md', '.github/workflows/test.yml', '.claude/settings.json', '.mcp.json', 'package.json', 'terminal/package-lock.json', 'SRC\\Supervisor.ts', './src/config.ts', 'src/rooms.ts', 'src/cli.ts', 'test/gates.test.ts', '.github/workflows/tëst.yml']) hit(f);
+  assert.deepEqual(protectedHits(['src/view.ts', 'README.md', 'test/view.test.ts', 'terminal/src/view.ts']), []);
 });
 
 test('everything protected exists, except two paths that this repository does not have yet', () => {

@@ -374,21 +374,26 @@ test('when the changed files cannot be read, nothing is merged', async () => {
   }
 });
 
-test('citing the signature is no leak, but the rest of the sample still is', async () => {
-  const text = 'Claude printed nothing for 20 minutes and was stopped';
-  const sig = 'stalled:claude printed nothing for <n> minutes and was stopped';
+test('only the public part of a signature leaves: the text of the failure is in no title or body, and no commit may carry it', async () => {
+  const text = 'Could not reach billing.acme.internal for 20 minutes';
+  const sig = 'stalled:could not reach billing.acme.internal for <n> minutes';
   const event: Event = { kind: 'stalled', detail: '', text };
-  const a = approved(false, undefined, `fix: ${sig} (seen 3 times)`, 'acme-billing-job', event);
+  const a = approved(false, undefined, 'fix: stalled (seen 3 times)', 'acme-billing-job', event);
   try {
     assert.match((await a.shipIt()).join('\n'), /opened PR #7/);
+    const sent = JSON.stringify(a.calls);
+    assert.match(sent, /fix: stalled"/);
+    assert.doesNotMatch(sent, /acme\.internal/);
   } finally {
     a.s.done();
   }
-  const b = approved(false, { 'src/view.ts': `// ${text.toLowerCase()}\n` }, `fix: ${sig}`, 'acme-billing-job', event);
-  try {
-    await assert.rejects(b.shipIt(), /friction log/);
-  } finally {
-    b.s.done();
+  for (const [files, message] of [[undefined, `fix: ${sig}`], [{ 'src/view.ts': `// ${text.toLowerCase()}\n` }, 'fix: stalled']] as const) {
+    const b = approved(false, files, message, 'acme-billing-job', event);
+    try {
+      await assert.rejects(b.shipIt(), /friction log/);
+    } finally {
+      b.s.done();
+    }
   }
 });
 
@@ -558,4 +563,5 @@ test('the brief says to confirm the defect, to change nothing otherwise, and to 
   assert.match(brief, /change nothing/);
   assert.match(brief, /invented/);
   assert.match(brief, /Do not push/);
+  assert.match(brief, /may cite only `stalled` and/);
 });

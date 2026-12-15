@@ -5,7 +5,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openChef } from '../src/chef.js';
 import { spawnCommis } from '../src/crew.js';
-import { frictionGroups, lacksDependencies, normalize, recordFriction, signature } from '../src/friction.js';
+import { frictionGroups, lacksDependencies, normalize, publicSig, recordFriction, signature } from '../src/friction.js';
 import { readRoom } from '../src/rooms.js';
 import { supervise } from '../src/supervisor.js';
 import { ROOT, sandbox, type Sandbox } from './sandbox.js';
@@ -213,4 +213,8 @@ test('improve lists the most frequent group first', () => {
   } finally {
     s.done();
   }
+});
+
+test('the public part of a signature has no text of the failure', () => {
+  for (const [sig, out] of [['failed:error:no host billing.acme: gone', 'failed:error'], ['stalled:it was late', 'stalled'], ['denied:Bash:curl', 'denied:Bash:curl'], ['not-approved', 'not-approved'], ['asked:no-dependencies', 'asked:no-dependencies']]) assert.equal(publicSig(sig!), out);
 });

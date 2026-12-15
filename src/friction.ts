@@ -1,5 +1,5 @@
 // Where maitre-cli itself got in the way, recorded by code and never by a model. The log may hold text from
-// private repositories, so it stays in the state directory: only the signature and the count ever leave.
+// private repositories, so it stays in the state directory: only `publicSig` and the count ever leave.
 import { join } from 'node:path';
 import { isObject, loadConfig } from './config.js';
 import { dirs } from './paths.js';
@@ -69,7 +69,8 @@ export function normalize(text: string, names: string[] = []): string {
   return t.replace(/\s+/g, ' ').trim().slice(0, MAX_SIG_TEXT);
 }
 
-// Built from closed fields only, so it can hold no secret: a command line gives its program or nothing.
+// A command line gives its program or nothing. `failed` and `stalled` carry masked text of the error, which may
+// still say something private: outside this machine use `publicSig`.
 export function signature(e: Event, names: string[] = []): string {
   switch (e.kind) {
     case 'failed':
@@ -85,6 +86,9 @@ export function signature(e: Event, names: string[] = []): string {
       return `${e.kind}${e.detail ? `:${e.detail}` : ''}`;
   }
 }
+
+// The part of a signature made of closed words, for a commit or a pull request that others can read.
+export const publicSig = (sig: string): string => /^(?:failed:[^:]*|stalled)(?=:)/.exec(sig)?.[0] ?? sig;
 
 // A commis that stops to ask because its worktree has no installed dependencies.
 export const lacksDependencies = (question: string): boolean =>

@@ -176,7 +176,7 @@ maitre-cli improve ship <room>
 
 It refuses, before running `git push` or `gh`, unless the pass approved the work, the worktree is clean, nothing was committed after the approval, and every mistake has its check or a stated reason. It also refuses when a commit message or an added line mentions a room of the group or repeats a stretch of its sample. Then it pushes the approved commit to a new branch, opens a pull request with `gh`, waits for CI, and merges only when every gate holds. Otherwise the pull request stays open and the output names the gate that failed. Running it again reuses the pull request. A pull request you merged by hand is recorded the next time you run `ship` for that room.
 
-The pull request title and body, and the squash commit, carry only the signature and the count. They never carry the sample or a room name.
+The pull request title and body, and the squash commit, carry only the public part of the signature and the count. For a `failed` or `stalled` group that is the kind, such as `failed:error`, without the text of the message. They never carry the sample or a room name.
 
 The gates, all checked in code (`src/gates.ts`):
 
@@ -186,7 +186,7 @@ The gates, all checked in code (`src/gates.ts`):
 4. The pull request has no unresolved review thread. More than 100 threads, or a failed read, count as unresolved.
 5. The change touches none of the protected files, whether it adds, changes, renames or deletes them.
 
-The protected files always wait for you: `src/checks.ts`, `supervisor.ts`, `brigade.ts`, `crew.ts`, `chef.ts`, `git.ts`, `config.ts`, `accounts.ts`, `account-cli.ts`, `mcp.ts`, `proc.ts`, `gates.ts` and `improve.ts` in `src/`, everything under `roles/`, `.github/`, `.claude/`, `scripts/` and `bin/`, `.mcp.json`, and every `package.json` and `package-lock.json`. The list is in `src/gates.ts`, which is on it.
+The protected files always wait for you: `src/checks.ts`, `supervisor.ts`, `brigade.ts`, `crew.ts`, `chef.ts`, `git.ts`, `config.ts`, `accounts.ts`, `account-cli.ts`, `mcp.ts`, `proc.ts`, `gates.ts`, `improve.ts`, `rooms.ts`, `rules.ts`, `friction.ts`, `store.ts` and `cli.ts` in `src/`, the tests of the gates, `improve`, the friction log and the rules, `tsconfig.json`, everything under `roles/`, `.github/`, `.claude/`, `scripts/` and `bin/`, `.mcp.json`, and every `package.json` and `package-lock.json`. The list is in `src/gates.ts`, which is on it.
 
 It never force-pushes, never uses `--admin`, `--auto` or `--no-verify`, never deletes the remote branch and never edits `config.json`. After a merge it fast-forwards the clone and builds it, but only when the clone is on `main` with a clean tree. Otherwise it prints what to run.
 
@@ -204,7 +204,7 @@ Limits:
 - Whole files are protected, so a fix in `supervisor.ts`, `brigade.ts`, `crew.ts` or `git.ts` always waits for you. Most fixes will.
 - The merge is a squash into `main`.
 - CI is waited for up to 45 minutes. After that the pull request stays open.
-- The scan for text of the friction log is a heuristic. Citing the signature is allowed, so a message of maitre-cli that the signature quotes whole passes. Host names and e-mail addresses in a message are not masked in the signature. The signature of a `failed` or `stalled` group holds the first 60 characters of a message with paths, numbers and names masked, and that goes into the pull request.
+- The scan for text of the friction log is a heuristic. Text that the fix rewrote in other words passes. Host names and e-mail addresses in a message are not masked in the signature, which is why only its public part may be cited.
 - The remote branch is left in place after a merge.
 - `gh` must be installed and signed in for `ship`.
 

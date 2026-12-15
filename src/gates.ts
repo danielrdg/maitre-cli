@@ -17,6 +17,18 @@ export const PROTECTED = [
   'src/proc.ts',
   'src/gates.ts',
   'src/improve.ts',
+  // What holds the approval, decides when guards are owed, when an improvement is due, and what is run.
+  'src/rooms.ts',
+  'src/rules.ts',
+  'src/friction.ts',
+  'src/store.ts',
+  'src/cli.ts',
+  'tsconfig.json',
+  // The tests that hold the gates in place.
+  'test/gates.test.ts',
+  'test/improve.test.ts',
+  'test/friction.test.ts',
+  'test/rules.test.ts',
   'roles/',
   '.github/',
   '.claude/',
