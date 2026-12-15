@@ -118,12 +118,13 @@ test('a question blocks it; the answer resumes the same session', async () => {
     assert.equal(crewTree(s.env).chefs[0]!.children[0]!.state, 'blocked');
     assert.throws(() => relink(r.room, {}, s.env, noStart), /waiting for your answer/);
     assert.equal(room(s, r.room).question, 'Postgres or SQLite?');
+    const session = readRoom(r.room, s.env)!.sessionId!;
     answer(r.room, 'SQLite', s.env, noStart);
     const run = supervise(r.room, s.env, { recheckMs: 20 });
     await until(() => room(s, r.room).phase === 'reported', 'the report');
     const last = s.calls().filter((c) => c.prompt !== undefined).at(-1)!;
     assert.equal(last.prompt, 'SQLite');
-    assert.equal(last.args[last.args.indexOf('--resume') + 1], '11111111-1111-4111-8111-111111111111');
+    assert.equal(last.args[last.args.indexOf('--resume') + 1], session);
     archive(r.room, {}, s.env);
     await run;
   } finally {

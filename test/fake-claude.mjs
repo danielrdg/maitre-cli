@@ -1,6 +1,7 @@
 // Stands in for Claude Code in tests and demos. Its output is the replay of what Claude Code 2.1.341 printed
 // (test/fixtures). The scenario comes from <CLAUDE_CONFIG_DIR>/fake-mode, or "[fake:<name>]" in the prompt.
 import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,10 +51,11 @@ const mode = accountMode ?? /\[fake:([a-z-]+)\]/.exec(prompt)?.[1] ?? /\[fake:([
 const earlier = (read(process.env.FAKE_CLAUDE_LOG ?? '') ?? '').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.room === process.env.MAITRE_CLI_ROOM && c.prompt).length;
 const reviews = before(/work is ready/);
 const critiques = before(/Challenge it/);
-record({ prompt });
-
 const resume = args.includes('--resume') ? args[args.indexOf('--resume') + 1] : undefined;
-const sessionId = resume ?? '11111111-1111-4111-8111-111111111111';
+const sessionId = resume ?? randomUUID();
+// How many turns this session has had, this one included.
+const turns = 1 + (read(process.env.FAKE_CLAUDE_LOG ?? '') ?? '').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.session === sessionId).length;
+record({ prompt, session: sessionId });
 const git = (...a) => spawnSync('git', a, { stdio: 'ignore' });
 const self = join(here, '..', 'bin', 'maitre-cli.js');
 
@@ -93,8 +95,9 @@ for (const line of readFileSync(join(here, 'fixtures', `${fixture}.jsonl`), 'utf
   if (info) info.resetsAt = Math.floor(Date.now() / 1000) + 3600;
   if (speech && fixture === 'ok' && e.type === 'assistant') e.message.content[0].text = speech;
   if (speech && fixture === 'ok' && e.type === 'result') e.result = speech;
-  // Not in the captured fixture, which was trimmed: every turn costs a quarter.
-  if (e.type === 'result' && fixture === 'ok') Object.assign(e, { total_cost_usd: 0.25, usage: { input_tokens: 100, output_tokens: 20 } });
+  // Not in the captured fixture, which was trimmed: every turn costs a quarter, and the cost
+  // is told since the beginning of the session, as Claude Code does. The tokens are of the turn alone.
+  if (e.type === 'result' && fixture === 'ok') Object.assign(e, { total_cost_usd: 0.25 * turns, usage: { input_tokens: 100, output_tokens: 20 } });
   // Tool calls that permissions refused, as the result event lists them.
   if (e.type === 'result' && mode === 'denied') {
     e.permission_denials = [

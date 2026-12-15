@@ -42,6 +42,14 @@ const sleep = (ms: number) => new Promise((f) => setTimeout(f, ms));
 // Errors that pass by themselves: the same turn is worth starting again.
 const PASSING: readonly FailureKind[] = ['throttled', 'server', 'stalled'];
 
+// A resumed session reports what it cost since its beginning, so only what is new counts. The tokens are of the turn
+// alone. A total below the last one did not go on from it, and counts whole.
+function ofTurn(r: Room, s: Spent): { spent: Spent; seen: Pick<Room, 'sessionUsd'> } {
+  if (!r.sessionId) return { spent: s, seen: {} };
+  const before = r.sessionUsd?.[r.sessionId] ?? 0;
+  return { spent: { ...s, usd: s.usd >= before ? s.usd - before : s.usd }, seen: { sessionUsd: { ...r.sessionUsd, [r.sessionId]: s.usd } } };
+}
+
 const plus = (a: Spend | undefined, s: Spent): Spend => ({ usd: (a?.usd ?? 0) + s.usd, in: (a?.in ?? 0) + s.in, out: (a?.out ?? 0) + s.out, turns: (a?.turns ?? 0) + 1 });
 
 // Waits until this commis is one of the crew.maxActive that may run Claude. False when the room is no longer ours.
@@ -94,9 +102,13 @@ async function turn(room: string, env: NodeJS.ProcessEnv, tried: Set<string>, o:
   }
   if (!mine(room, env)) return;
   const station = rec.brigade ? roleOf(rec.brigade.stage) : 'commis';
-  const spent = outcome.spent;
-  const now = spent
-    ? updateRoom(room, (r) => ({ spend: { ...plus(r.spend, spent), by: { ...r.spend?.by, [station]: plus(r.spend?.by[station], spent) } }, ...(outcome.ok ? { retries: undefined } : {}) }), env)
+  let spent = outcome.spent;
+  const now = outcome.spent
+    ? updateRoom(room, (r) => {
+        const turn = ofTurn(r, outcome.spent!);
+        spent = turn.spent;
+        return { ...turn.seen, spend: { ...plus(r.spend, spent), by: { ...r.spend?.by, [station]: plus(r.spend?.by[station], spent) } }, ...(outcome.ok ? { retries: undefined } : {}) };
+      }, env)
     : updateRoom(room, () => (outcome.ok ? { retries: undefined } : {}), env);
   log(`turn ended: ${outcome.ok ? 'ok' : outcome.kind} ${outcome.text}${spent ? ` ($${spent.usd.toFixed(2)})` : ''}`);
   note(room, env, [...(outcome.denied ?? []).map((d): Event => ({ kind: 'denied', detail: d.tool, text: d.what ?? '' })), ...(!outcome.ok && outcome.kind === 'stalled' ? [{ kind: 'stalled' as const, detail: '', text: outcome.text }] : [])]);
