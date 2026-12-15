@@ -6,6 +6,7 @@ import { advance, READ_ONLY, roleOf, rolePrompt, say } from './brigade.js';
 import { commandOf } from './checks.js';
 import { loadConfig } from './config.js';
 import { ahead, archive, BEAT_MS, MAX_TEXT, modelOf, movedPrompt, QUEUED, selfCommand } from './crew.js';
+import { lacksDependencies, recordFriction, type Event } from './friction.js';
 import { changedFiles, ghPrCheck, pendingWork, type PrCheck } from './git.js';
 import { inheritedMcp } from './mcp.js';
 import { childEnv, claudeCommand, killTree } from './proc.js';
@@ -23,6 +24,15 @@ export interface SuperviseOpts {
   retryMs?: number;
   idleMs?: number;
   queueMs?: number;
+}
+
+// The friction log must never keep a turn from ending.
+function note(room: string, env: NodeJS.ProcessEnv, events: Event[]): void {
+  try {
+    recordFriction(room, events, env);
+  } catch (err) {
+    log(`could not record friction: ${(err as Error).message}`);
+  }
 }
 
 const sleep = (ms: number) => new Promise((f) => setTimeout(f, ms));
@@ -86,6 +96,7 @@ async function turn(room: string, env: NodeJS.ProcessEnv, tried: Set<string>, o:
     ? updateRoom(room, (r) => ({ spend: { ...plus(r.spend, spent), by: { ...r.spend?.by, [station]: plus(r.spend?.by[station], spent) } }, ...(outcome.ok ? { retries: undefined } : {}) }), env)
     : updateRoom(room, () => (outcome.ok ? { retries: undefined } : {}), env);
   log(`turn ended: ${outcome.ok ? 'ok' : outcome.kind} ${outcome.text}${spent ? ` ($${spent.usd.toFixed(2)})` : ''}`);
+  note(room, env, [...(outcome.denied ?? []).map((d): Event => ({ kind: 'denied', detail: d.tool, text: d.what ?? '' })), ...(!outcome.ok && outcome.kind === 'stalled' ? [{ kind: 'stalled' as const, detail: '', text: outcome.text }] : [])]);
   if (now.account !== undefined) {
     if (outcome.ok) clearMark(now.account, env);
     else if (outcome.kind === 'usage' || outcome.kind === 'credits') {
@@ -132,12 +143,15 @@ async function turn(room: string, env: NodeJS.ProcessEnv, tried: Set<string>, o:
   if (!outcome.ok) {
     const failure = { kind: outcome.kind, text: outcome.text.slice(0, MAX_TEXT), ...(outcome.resetsAt !== undefined ? { resetsAt: outcome.resetsAt } : {}) };
     updateRoom(room, () => ({ phase: 'failed', failure, claudePid: undefined, activity: undefined }), env);
+    if (outcome.kind !== 'stalled') note(room, env, [{ kind: 'failed', detail: outcome.kind, text: outcome.text }]);
   } else if (now.question !== undefined) {
+    if (lacksDependencies(now.question)) note(room, env, [{ kind: 'asked', detail: 'no-dependencies', text: now.question }]);
     updateRoom(room, () => ({ phase: 'asking', claudePid: undefined, activity: undefined }), env);
   } else if (now.brigade) {
     const step = advance(now, outcome.text, { ...crew.brigade, changed: changedFiles(now) });
     say(room, { role: roleOf(now.brigade.stage), kind: 'pass', text: step.note }, env);
     log(step.note);
+    note(room, env, step.friction ?? []);
     try {
       for (const g of step.learned ?? []) addRule(repoKey(now.worktree!), g, env);
     } catch (err) {

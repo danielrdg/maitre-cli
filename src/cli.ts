@@ -11,6 +11,7 @@ import { adopt, answer, archive, ask, crewTree, logFile, news, prune, relink, re
 import { pickRepo } from './repos.js';
 import { isOpen, listRooms, readRoom } from './rooms.js';
 import { addRule, removeRule, repoKey, rules, tidyPath } from './rules.js';
+import { frictionGroups, frictionTries } from './friction.js';
 import { git } from './git.js';
 import { supervise } from './supervisor.js';
 import { clean, lookOf, painter, type Paint } from './theme.js';
@@ -45,7 +46,8 @@ export const USAGE = `maitre-cli: Claude Code agents as a crew
   maitre-cli rule [--repo <name>]                        mistakes found here, and the check that catches each
   maitre-cli rule add "<mistake>" [--guard <file>] [--repo <name>]
   maitre-cli rule remove <number> [--repo <name>]
-  maitre-cli statusline                                  one line for Claude Code's status line
+  maitre-cli improve                                     where maitre-cli got in the way, most frequent first
+  maitre-cli statusline                              one line for Claude Code's status line
 
 Run by a commis: maitre-cli crew report "<text>", maitre-cli crew ask "<question>"`;
 
@@ -261,6 +263,25 @@ function rule(argv: string[], env: NodeJS.ProcessEnv): number {
   return 0;
 }
 
+const day = (t: number) => new Date(t).toISOString().slice(0, 10);
+
+// What the friction log holds, most frequent first. The text is from other repositories: it is printed here and goes nowhere else.
+function improve(env: NodeJS.ProcessEnv): number {
+  const groups = frictionGroups(env);
+  const tries = frictionTries(env);
+  if (groups.length === 0) print('no friction recorded');
+  groups.forEach((g, i) => {
+    const names = g.rooms.slice(-3).map(clean).join(', ');
+    print(
+      `${i + 1}. ${g.count}× ${clean(g.sig)}`,
+      `   first ${day(g.first)}, last ${day(g.last)}, ${g.rooms.length} room${g.rooms.length === 1 ? '' : 's'} (${names})`,
+      ...(g.sample ? [`   e.g. ${clean(g.sample)}`] : []),
+      ...tries.filter((t) => t.sig === g.sig).map((t) => `   tried: ${clean(t.room)} ${day(t.at)} ${t.mergedAt ? 'merged' : t.result ? clean(t.result) : t.pr ? `PR #${t.pr}` : t.state}`),
+    );
+  });
+  return 0;
+}
+
 export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env): Promise<number> {
   const [cmd, ...rest] = argv;
   switch (cmd) {
@@ -274,6 +295,9 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
       return vocab(rest, env);
     case 'rule':
       return rule(rest, env);
+    case 'improve':
+      if (rest.length > 0) throw new Usage('improve');
+      return improve(env);
     case 'statusline': {
       if (!env.MAITRE_CLI_ROOM) return 0;
       try {

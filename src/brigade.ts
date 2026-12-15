@@ -4,6 +4,7 @@
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { Event } from './friction.js';
 import { dirs } from './paths.js';
 import { assertName, type Room } from './rooms.js';
 import { tidyPath } from './rules.js';
@@ -89,6 +90,11 @@ export interface Step {
   patch?: Partial<Room>;
   // Mistakes to remember for the next task in this repository.
   learned?: Guard[];
+  // Set with `done`: the pass approved, and whether it still owes the check of a mistake it sent back.
+  approved?: boolean;
+  owed?: boolean;
+  // Where maitre-cli got in the way at this step, for the friction log.
+  friction?: Event[];
 }
 
 // What happens after a station ends its turn having said `said`.
@@ -138,9 +144,12 @@ export function advance(r: Room, said: string, o: { rounds: number; planReview: 
     const learned = guards.map((g) => (absent.includes(g) ? { mistake: g.mistake, why: `${g.guard} was named but is not part of the work` } : g));
     const open = learned.filter((g) => g.guard === undefined);
     const owed = missing && guards.length === 0 ? '\n\nThe pass sent work back but did not say what will catch those mistakes next time.' : open.length > 0 ? `\n\nNothing checks these mistakes yet:\n${open.map((g) => `- ${g.mistake} (${g.why})`).join('\n')}` : '';
-    return { note: 'passe: approved', learned, patch: { brigade: { ...b, owesGuards: undefined, guardsAsked: undefined } }, done: `Approved at the pass after ${rounds} review${rounds === 1 ? '' : 's'}.${owed}\n\n${v.notes}` };
+    // Asked once already, so a gap that is still there is owed.
+    const owes = missing !== undefined || guards.some((g) => absent.includes(g) || g.why === 'no reason given');
+    const friction: Event[] = missing !== undefined ? [{ kind: 'guards-owed', detail: guards.length === 0 ? 'no-section' : 'not-in-work', text: '' }] : [];
+    return { note: 'passe: approved', learned, approved: true, owed: owes, friction, patch: { brigade: { ...b, owesGuards: undefined, guardsAsked: undefined } }, done: `Approved at the pass after ${rounds} review${rounds === 1 ? '' : 's'}.${owed}\n\n${v.notes}` };
   }
-  if (rounds >= o.rounds) return { note: `passe: not approved after ${rounds} reviews`, patch: { brigade: { ...b, owesGuards: true, guardsAsked: undefined } }, done: `NOT approved at the pass after ${rounds} reviews. Still open:\n\n${v.notes}` };
+  if (rounds >= o.rounds) return { note: `passe: not approved after ${rounds} reviews`, friction: [{ kind: 'not-approved', detail: '', text: v.notes }], patch: { brigade: { ...b, owesGuards: true, guardsAsked: undefined } }, done: `NOT approved at the pass after ${rounds} reviews. Still open:\n\n${v.notes}` };
   return { note: 'passe → cuisinier: sent back', patch: to('cook', `The pass sent the work back:\n\n${v.notes}\n\nFix it. For each mistake in the code, also add a check that fails on the code as it was, so that it cannot come back unnoticed. Commit, and end with a short summary that names each check.`, { round: rounds, owesGuards: true, guardsAsked: undefined }) };
 }
 

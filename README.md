@@ -130,6 +130,27 @@ Without `--guard` a mistake is kept as one that nothing checks yet; saving it ag
 
 `maitre-cli` confirms that the named file is part of the work. Whether its check really catches the mistake is the pass's judgement. A `--solo` commis gets the list but has no pass to hold it to this.
 
+## Improving itself
+
+maitre-cli writes down, in code and not by asking a model, each time it got in the way:
+
+- a turn that failed after its retries (the kind and the text);
+- a stall;
+- a brigade that ended NOT approved;
+- an approval that still owed its GUARDS after the pass was asked;
+- a tool call that permissions denied (the `permission_denials` of Claude Code's `result` event);
+- a commis that stopped to ask because its worktree has no installed dependencies (a question that mentions `npm ci`, `node_modules` or a missing install).
+
+Usage limits, credits and sign-in failures are left out: they are about your accounts, not about maitre-cli.
+
+The records are grouped by a signature with no path, id, number, time or name in it, for example `denied:Bash:curl`, `not-approved` or `failed:throttled:api error: request rejected (<n>)`. A command line gives only its program name, and only when that is a plain word. Each group keeps a count, the first and last time, the latest rooms and one short sample.
+
+`friction.json` is in the state directory, next to the rooms. The samples can hold text from private repositories, so the file never leaves your machine.
+
+```sh
+maitre-cli improve        # the groups, most frequent first, and what was already tried for each
+```
+
 ## The crew
 
 | Command | What it does |
