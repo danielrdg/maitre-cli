@@ -9,7 +9,7 @@ import { supervise } from '../src/supervisor.js';
 import { updateRoom, readRoom } from '../src/rooms.js';
 import { changeFriction, frictionOf, recordFriction } from '../src/friction.js';
 import { git } from '../src/git.js';
-import { defaultRun, eligible, improveBrief, selfClone, ship, startImprovement, type Run } from '../src/improve.js';
+import { autoPick, defaultRun, eligible, improveBrief, selfClone, ship, startImprovement, type Run } from '../src/improve.js';
 import { sandbox, type Sandbox } from './sandbox.js';
 
 const noStart = () => {};
@@ -396,6 +396,71 @@ test('the pass approving at the end of a brigade leaves its commit and what it s
     const r = spawnCommis({ chef: 'app', name: 'job', brief: '[fake:reject-always] go', cwd: s.repo, brigade: true }, s.env, noStart);
     await supervise(r.room, s.env, { prCheck: () => ({ open: [] }) });
     assert.equal(readRoom(r.room, s.env)!.approval, undefined);
+  } finally {
+    s.done();
+  }
+});
+
+// ---- automatic mode ---------------------------------------------------------------------------------------
+
+const DAY = 86_400_000;
+const auto = (s: Sandbox, improve: Record<string, unknown> = {}) => s.config({ crew: { coolMinutes: 0 }, improve: { auto: true, threshold: 3, weekly: 1, ...improve } });
+
+test('automatic mode starts only when it is on, a group reached the threshold, nothing is open and the week has room', () => {
+  const { s, run } = setup();
+  try {
+    friction(s, ['few', 2], ['many', 3]);
+    assert.equal(autoPick(s.env), undefined, 'off');
+    auto(s, { threshold: 4 });
+    assert.equal(autoPick(s.env), undefined, 'below the threshold');
+    auto(s);
+    assert.equal(autoPick(s.env)?.sig, 'stalled:many');
+    auto(s, { weekly: 5 });
+    const r = startImprovement({ chef: 'app', clone: s.repo, run, start: noStart, auto: true }, s.env);
+    assert.equal(r.improve, 'stalled:many');
+    assert.equal(autoPick(s.env), undefined, 'one is open');
+    archive(r.room, { discard: true }, s.env);
+    assert.equal(autoPick(s.env), undefined, 'the only group over the threshold was tried');
+    friction(s, ['more', 3]);
+    assert.equal(autoPick(s.env)?.sig, 'stalled:more');
+    auto(s, { weekly: 1 });
+    assert.equal(autoPick(s.env), undefined, 'one improvement this week is the limit');
+    assert.equal(autoPick(s.env, Date.now() + 8 * DAY)?.sig, 'stalled:more');
+    // The start checks again, inside the lock.
+    assert.throws(() => startImprovement({ chef: 'app', clone: s.repo, run, start: noStart, auto: true }, s.env), /no improvement is due/);
+  } finally {
+    s.done();
+  }
+});
+
+test('the supervisor ships an approved improvement once, and nothing else', async () => {
+  const shipped = async (mode: string, o: { improve: boolean; auto: boolean }) => {
+    const s = sandbox();
+    try {
+      s.config({ crew: { coolMinutes: 0 }, improve: { auto: o.auto } });
+      openChef('app', s.env);
+      const r = spawnCommis({ chef: 'app', name: 'job', brief: `[fake:${mode}] go`, cwd: s.repo, brigade: true }, s.env, noStart);
+      if (o.improve) updateRoom(r.room, () => ({ improve: 'stalled:x' }), s.env);
+      const rooms: string[] = [];
+      await supervise(r.room, s.env, { prCheck: () => ({ open: [] }), ship: (room) => void rooms.push(room) });
+      return rooms;
+    } finally {
+      s.done();
+    }
+  };
+  assert.deepEqual(await shipped('ok', { improve: true, auto: true }), ['app-job']);
+  assert.deepEqual(await shipped('reject-always', { improve: true, auto: true }), []);
+  assert.deepEqual(await shipped('ok', { improve: true, auto: false }), []);
+  assert.deepEqual(await shipped('ok', { improve: false, auto: true }), []);
+});
+
+test('opening a session never fails because of the friction log or the automatic mode', () => {
+  const s = sandbox();
+  try {
+    auto(s, { threshold: 1 });
+    mkdirSync(join(s.home, 'state'), { recursive: true });
+    writeFileSync(join(s.home, 'state', 'friction.json'), '{broken');
+    assert.equal(s.cli('claude', '--room', 'mine').code, 0);
   } finally {
     s.done();
   }

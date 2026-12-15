@@ -5,7 +5,7 @@ import { accountEnv, clearMark, describeMark, markExhausted, marks, priority } f
 import { advance, READ_ONLY, roleOf, rolePrompt, say } from './brigade.js';
 import { commandOf } from './checks.js';
 import { loadConfig } from './config.js';
-import { ahead, archive, BEAT_MS, MAX_TEXT, modelOf, movedPrompt, QUEUED, selfCommand } from './crew.js';
+import { ahead, archive, BEAT_MS, detach, logFile, MAX_TEXT, modelOf, movedPrompt, QUEUED, selfCommand } from './crew.js';
 import { lacksDependencies, recordFriction, type Event } from './friction.js';
 import { changedFiles, ghPrCheck, git, pendingWork, type PrCheck } from './git.js';
 import { inheritedMcp } from './mcp.js';
@@ -24,6 +24,8 @@ export interface SuperviseOpts {
   retryMs?: number;
   idleMs?: number;
   queueMs?: number;
+  // Called with the room when an improvement was approved and improve.auto is on.
+  ship?: (room: string) => void;
 }
 
 // The friction log must never keep a turn from ending.
@@ -165,6 +167,14 @@ async function turn(room: string, env: NodeJS.ProcessEnv, tried: Set<string>, o:
       if (head && !head.ok) log(`could not read the approved commit: ${head.err}`);
       const approval = head?.ok ? { approval: { head: head.out, owed: step.owed === true } } : {};
       updateRoom(room, () => ({ ...step.patch, ...approval, phase: 'reported', report: { at: Date.now(), text: step.done!.slice(0, MAX_TEXT) }, claudePid: undefined, activity: undefined }), env);
+      // Its own process: waiting for CI here would stop the heartbeat.
+      if (step.approved && now.improve && loadConfig(env, log).improve.auto) {
+        try {
+          (o.ship ?? ((r) => void detach(['improve', 'ship', r], logFile(r, env), env)))(room);
+        } catch (err) {
+          log(`could not start improve ship: ${(err as Error).message}`);
+        }
+      }
     }
   } else {
     // The report does not depend on Claude remembering to send one: its last message stands in.

@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { byFrequency, changeFriction, frictionOf, type Group, type Try } from './friction.js';
+import { byFrequency, changeFriction, frictionOf, type Friction, type Group, type Try } from './friction.js';
 import { spawnCommis, startSupervisor, type Start } from './crew.js';
 import { isObject, loadConfig } from './config.js';
 import { earlyGates, mergeGates, type Check } from './gates.js';
@@ -85,6 +85,16 @@ export function openImprovement(tries: Try[], env: NodeJS.ProcessEnv, now: numbe
   });
 }
 
+// The group automatic mode would work on now, if any: it is on, nothing is open, fewer than improve.weekly
+// improvements started in seven days (manual ones count too), and a group untried has reached improve.threshold.
+function dueGroup(f: Friction, env: NodeJS.ProcessEnv, now: number): Group | undefined {
+  const { improve } = loadConfig(env, () => {});
+  if (!improve.auto || openImprovement(f.tries, env, now) || f.tries.filter((t) => now - t.at < WEEK_MS).length >= improve.weekly) return undefined;
+  return byFrequency(f).find((g) => g.count >= improve.threshold && eligible(g, f.tries));
+}
+
+export const autoPick = (env: NodeJS.ProcessEnv = process.env, now: number = Date.now()): Group | undefined => dueGroup(frictionOf(env), env, now);
+
 // `node_modules/` in .gitignore does not match a symlink, so the link is excluded by hand.
 function linkDependencies(clone: string, worktree: string): void {
   symlinkSync(join(clone, 'node_modules'), join(worktree, 'node_modules'), 'junction');
@@ -100,6 +110,8 @@ export interface StartOpts {
   clone?: string;
   run?: Run;
   start?: Start;
+  // Started by a chef session on its own: improve.auto, the threshold and the weekly limit apply.
+  auto?: boolean;
 }
 
 export function startImprovement(o: StartOpts, env: NodeJS.ProcessEnv = process.env): Room {
@@ -115,8 +127,9 @@ export function startImprovement(o: StartOpts, env: NodeJS.ProcessEnv = process.
     const open = openImprovement(f.tries, env, now);
     if (open) throw new Error(`an improvement is already open (${open.room}); wait for it, then run improve again`);
     const groups = byFrequency(f);
-    const g = o.n !== undefined ? groups[o.n - 1] : groups.find((x) => eligible(x, f.tries));
-    if (!g) throw new Error(o.n !== undefined ? `no group ${o.n}; there are ${groups.length}` : 'no friction group is left to try');
+    // Checked again here: another session may have started one since the chef looked.
+    const g = o.auto ? dueGroup(f, env, now) : o.n !== undefined ? groups[o.n - 1] : groups.find((x) => eligible(x, f.tries));
+    if (!g) throw new Error(o.auto ? 'no improvement is due' : o.n !== undefined ? `no group ${o.n}; there are ${groups.length}` : 'no friction group is left to try');
     if (!eligible(g, f.tries)) throw new Error(`${g.sig} was tried already (${f.tries.filter((t) => t.sig === g.sig).at(-1)?.room}) and has not happened again since it was merged`);
     // Neither the chef, the room nor the folder is in the name: it goes to the remote.
     const mine: Try = { sig: g.sig, room, branch: `maitre-improve/${now.toString(36)}`, at: now, state: 'starting' };

@@ -188,6 +188,15 @@ The protected files always wait for you: `src/checks.ts`, `supervisor.ts`, `brig
 
 It never force-pushes, never uses `--admin`, `--auto` or `--no-verify`, never deletes the remote branch and never edits `config.json`. After a merge it fast-forwards the clone and builds it, but only when the clone is on `main` with a clean tree. Otherwise it prints what to run.
 
+### Automatic mode
+
+Off by default. With `"improve": { "auto": true }`:
+
+- When a chef session opens, it starts `improve run` in the background if a group not yet tried has happened at least `improve.threshold` times (default 3) and no improvement is open.
+- When the supervisor of an improvement reports an approved fix, it runs `improve ship` for that room in a separate process, because waiting for CI inside the supervisor would stop its heartbeat.
+- `improve.weekly` (default 1) is the most improvements started in seven days, because each one costs several sessions. The `improve run` you start by hand count toward the week but are never refused by it. `0` turns automatic starts off.
+- Nothing here can keep a session from opening: failures go to `logs/improve.log` in the state directory. Merging still needs `improve.merge`.
+
 Limits:
 
 - Whole files are protected, so a fix in `supervisor.ts`, `brigade.ts`, `crew.ts` or `git.ts` always waits for you. Most fixes will.
@@ -330,9 +339,11 @@ Set `"statusLine": false` to keep your own. maitre-cli never edits your Claude s
   },
   "statusLine": true,
   "news": true,
-  "improve": { "merge": false }
+  "improve": { "merge": false, "auto": false, "threshold": 3, "weekly": 1 }
 }
 ```
+
+`improve.merge` lets `improve ship` merge by itself when every gate holds. `improve.auto`, `improve.threshold` and `improve.weekly` are explained under "Improving itself".
 
 Rooms, worktrees and logs are kept in `~/.local/state/maitre-cli` on Linux, a `state` folder next to the config on macOS and `%LOCALAPPDATA%\maitre-cli` on Windows. `MAITRE_CLI_HOME` puts everything in one folder.
 

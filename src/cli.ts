@@ -8,13 +8,14 @@ import { readTalk, type Line } from './brigade.js';
 import { chefName, openChef, runChef } from './chef.js';
 import { loadConfig } from './config.js';
 import { canRunTests, commandOf } from './checks.js';
-import { adopt, answer, archive, ask, crewTree, logFile, news, prune, relink, report, spawnCommis } from './crew.js';
+import { adopt, answer, archive, ask, crewTree, detach, logFile, news, prune, relink, report, spawnCommis } from './crew.js';
 import { pickRepo } from './repos.js';
 import { isOpen, listRooms, readRoom } from './rooms.js';
 import { addRule, removeRule, repoKey, rules, tidyPath } from './rules.js';
 import { frictionGroups, frictionTries } from './friction.js';
 import { git } from './git.js';
-import { ship, startImprovement } from './improve.js';
+import { autoPick, ship, startImprovement } from './improve.js';
+import { dirs } from './paths.js';
 import { supervise } from './supervisor.js';
 import { clean, lookOf, painter, type Paint } from './theme.js';
 import { money, renderCrew, renderDoctor, ROLE_TONE, statusLine } from './view.js';
@@ -226,6 +227,12 @@ async function claude(argv: string[], env: NodeJS.ProcessEnv): Promise<number> {
     // Housekeeping never keeps a session from opening.
   }
   const room = openChef(own['--room'] ?? chefName(process.cwd(), env), env, own['--account']);
+  try {
+    // In the background and never in the way: a failure here is in the log of the improvement, not in the session.
+    if (autoPick(env)) detach(['_improve', room.room], join(dirs(env).state, 'logs', 'improve.log'), env);
+  } catch {
+    // Opening a session never fails because of this.
+  }
   return runChef(room, rest, env);
 }
 
@@ -326,6 +333,11 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
       } catch {
         // A status line never fails a session.
       }
+      return 0;
+    }
+    case '_improve': {
+      const r = startImprovement({ chef: rest[0]!, auto: true }, env);
+      print(`started ${r.room} for ${r.improve}`);
       return 0;
     }
     case '_supervise':
