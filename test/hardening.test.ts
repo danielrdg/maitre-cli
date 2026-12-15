@@ -119,6 +119,20 @@ test('what each station cost is kept and shown', async () => {
   }
 });
 
+test('a session resumed several times counts each turn once, though it reports its whole cost every time', async () => {
+  const s = setup();
+  try {
+    const r = spawn(s, 'job', '[fake:reject-once] task', true);
+    await supervise(r.room, s.env);
+    const spend = room(s, r.room).spend!;
+    assert.deepEqual(Object.fromEntries(Object.entries(spend.by).map(([k, v]) => [k, [v.turns, v.usd]])), { 'sous-chef': [1, 0.25], passe: [3, 0.75], cuisinier: [2, 0.5] });
+    assert.equal(spend.usd, 1.5);
+    assert.deepEqual(Object.values(room(s, r.room).sessionUsd!).sort(), [0.25, 0.5, 0.75]);
+  } finally {
+    s.done();
+  }
+});
+
 test('the tree has a cost column when it is wide enough and something was spent', () => {
   const p = painter({ color: 'none', unicode: true });
   const spend = { usd: 1.5, in: 1, out: 1, turns: 1, by: {} };

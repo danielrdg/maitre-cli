@@ -56,6 +56,8 @@ export interface Room {
   runners?: string[];
   // What its turns have cost so far, in all and for each station ("commis" for a single session).
   spend?: Spend & { by: Record<string, Spend> };
+  // The dollars each session has reported so far. A resumed session reports its cost since its beginning.
+  sessionUsd?: Record<string, number>;
   // How many times in a row a turn was started again after a passing error.
   retries?: number;
   // The report, question or failure its chef was last told about.

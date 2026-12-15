@@ -371,7 +371,7 @@ Checked with the real Claude Code 2.1.341 and a real claude.ai login on Linux, o
 Checked with the real Claude Code 2.1.346 and a real claude.ai login on Linux, once, with `claude -p`:
 
 - that what a `UserPromptSubmit` hook passed with `--settings` prints reaches the model with the prompt;
-- that the `result` line carries `total_cost_usd` and `usage`;
+- that the `result` line carries `total_cost_usd` and `usage`, and that in a resumed session `total_cost_usd` counts from the beginning of the session while `usage` is of the last turn;
 - that the rule `Bash(node:*)` lets `node -e "..."` and `node --input-type=module -e "..."` run with the flags a station gets, while `python3 -c` is denied.
 
 Not verified:

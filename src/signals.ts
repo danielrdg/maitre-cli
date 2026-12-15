@@ -4,7 +4,7 @@
 import { isObject } from './config.js';
 import type { FailureKind } from './rooms.js';
 
-// What a turn used, as Claude Code reports it: dollars at API prices, and tokens in (cached ones included) and out.
+// What a turn used, as Claude Code reports it: dollars at API prices, counted from the beginning of the session, and tokens in (cached ones included) and out.
 export interface Spent {
   usd: number;
   in: number;
