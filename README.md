@@ -151,6 +151,21 @@ The records are grouped by a signature with no path, id, number, time or name in
 maitre-cli improve        # the groups, most frequent first, and what was already tried for each
 ```
 
+### Starting a fix
+
+```sh
+maitre-cli improve run        # a brigade on maitre-cli's own clone, for the most frequent group not tried yet
+maitre-cli improve run 2      # for group 2 of the list
+```
+
+The brigade works on the clone maitre-cli runs from, branched from an up-to-date `origin/main` in its own worktree. Your checkout is not touched: its branch, commits and files stay as they are. If maitre-cli does not run from a git clone with a remote, the command says so and stops. The clone needs `npm ci` first, because the worktree uses its `node_modules`.
+
+The brief names the signature, the count and the sample, and tells the brigade to confirm the defect with a failing test first. If it is not a defect of maitre-cli, the brigade changes nothing and says why. It is told that the failure happened in other work, and that no code, test or commit may carry the sample or a room name.
+
+- One improvement is open at a time.
+- A group is tried once. It comes back only if it happened again after its fix was merged.
+- `improve run` uses `--chef <room>`, or `MAITRE_CLI_ROOM` inside a chef session, like `crew spawn`.
+
 ## The crew
 
 | Command | What it does |

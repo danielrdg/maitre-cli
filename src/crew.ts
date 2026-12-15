@@ -147,17 +147,22 @@ export function news(chef: string, env: NodeJS.ProcessEnv = process.env): string
 
 // ---- commands -------------------------------------------------------------------------------------------
 
-export function startSupervisor(room: string, env: NodeJS.ProcessEnv = process.env): void {
-  const log = logFile(room, env);
-  mkdirSync(dirname(log), { recursive: true });
-  const fd = openSync(log, 'a');
+// Runs `maitre-cli <args>` on its own, with its output appended to `logPath`. Returns the pid.
+export function detach(args: string[], logPath: string, env: NodeJS.ProcessEnv = process.env): number | undefined {
+  mkdirSync(dirname(logPath), { recursive: true });
+  const fd = openSync(logPath, 'a');
   try {
-    const child = spawn(process.execPath, [BIN, '_supervise', room], { cwd: dirs(env).state, env, detached: true, stdio: ['ignore', fd, fd], windowsHide: true });
+    const child = spawn(process.execPath, [BIN, ...args], { cwd: dirs(env).state, env, detached: true, stdio: ['ignore', fd, fd], windowsHide: true });
     child.unref();
-    if (child.pid !== undefined) updateRoom(room, () => ({ supervisor: { pid: child.pid!, beatAt: Date.now() } }), env);
+    return child.pid;
   } finally {
     closeSync(fd);
   }
+}
+
+export function startSupervisor(room: string, env: NodeJS.ProcessEnv = process.env): void {
+  const pid = detach(['_supervise', room], logFile(room, env), env);
+  if (pid !== undefined) updateRoom(room, () => ({ supervisor: { pid, beatAt: Date.now() } }), env);
 }
 
 export type Start = typeof startSupervisor;
@@ -189,6 +194,9 @@ export interface SpawnOpts {
   account?: string;
   // Plan, cook and review as separate sessions instead of one.
   brigade?: boolean;
+  // Start from this revision (say origin/main) instead of the checkout's HEAD, and on a branch of this exact name.
+  base?: string;
+  branch?: string;
 }
 
 export function spawnCommis(o: SpawnOpts, env: NodeJS.ProcessEnv = process.env, start: Start = startSupervisor): Room {
@@ -202,11 +210,14 @@ export function spawnCommis(o: SpawnOpts, env: NodeJS.ProcessEnv = process.env, 
   const dir = pickRepo({ root: chef.cwd ?? o.cwd, cwd: o.cwd, ...(o.repo !== undefined ? { wanted: o.repo } : {}) });
   const top = git(dir, ['rev-parse', '--show-toplevel']);
   if (!top.ok) throw new Error(`${dir} is not inside a git repository`);
-  const base = mustGit(top.out, ['rev-parse', 'HEAD']);
-  const head = mustGit(top.out, ['rev-parse', '--abbrev-ref', 'HEAD']);
+  const base = mustGit(top.out, ['rev-parse', o.base !== undefined ? `${o.base}^{commit}` : 'HEAD']);
+  // A commis started from a named revision did not branch off what the checkout holds.
+  const head = o.base !== undefined ? 'HEAD' : mustGit(top.out, ['rev-parse', '--abbrev-ref', 'HEAD']);
+  const taken = (b: string) => git(top.out, ['rev-parse', '--verify', '--quiet', `refs/heads/${b}`]).ok;
   // An archived commis leaves its branch behind; a new one with the same name gets the next free branch.
-  let branch = `crew/${room}`;
-  for (let i = 2; git(top.out, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).ok; i++) branch = `crew/${room}-${i}`;
+  let branch = o.branch ?? `crew/${room}`;
+  if (o.branch !== undefined && taken(branch)) throw new Error(`branch ${branch} already exists`);
+  for (let i = 2; o.branch === undefined && taken(branch); i++) branch = `crew/${room}-${i}`;
   const worktree = join(dirs(env).state, 'worktrees', room);
   const brief = commisBrief({ room, parent: chef.room, branch }, o.brief, selfCommand(env), o.brigade, recall(rules(repoKey(top.out), env)));
   const model = o.model ?? config.crew.model;

@@ -142,5 +142,6 @@ export function recordFriction(room: string, events: Event[], env: NodeJS.Proces
 }
 
 // Most frequent first, then the most recent.
-export const frictionGroups = (env: NodeJS.ProcessEnv = process.env): Group[] => Object.values(frictionOf(env).groups).sort((a, b) => b.count - a.count || b.last - a.last);
+export const byFrequency = (f: Friction): Group[] => Object.values(f.groups).sort((a, b) => b.count - a.count || b.last - a.last);
+export const frictionGroups = (env: NodeJS.ProcessEnv = process.env): Group[] => byFrequency(frictionOf(env));
 export const frictionTries = (env: NodeJS.ProcessEnv = process.env): Try[] => frictionOf(env).tries;

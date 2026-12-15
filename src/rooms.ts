@@ -62,6 +62,8 @@ export interface Room {
   told?: string;
   // Set when the commis is a brigade rather than a single session.
   brigade?: Brigade;
+  // The friction signature this commis is trying to fix in maitre-cli itself.
+  improve?: string;
 }
 
 export function assertName(name: string): string {

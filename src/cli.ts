@@ -1,5 +1,6 @@
 // The command line.
 import { existsSync, readFileSync } from 'node:fs';
+import { parseArgs } from 'node:util';
 import { isAbsolute, join } from 'node:path';
 import { accountCommand } from './account-cli.js';
 import { parse, Usage } from './args.js';
@@ -13,6 +14,7 @@ import { isOpen, listRooms, readRoom } from './rooms.js';
 import { addRule, removeRule, repoKey, rules, tidyPath } from './rules.js';
 import { frictionGroups, frictionTries } from './friction.js';
 import { git } from './git.js';
+import { startImprovement } from './improve.js';
 import { supervise } from './supervisor.js';
 import { clean, lookOf, painter, type Paint } from './theme.js';
 import { money, renderCrew, renderDoctor, ROLE_TONE, statusLine } from './view.js';
@@ -47,6 +49,7 @@ export const USAGE = `maitre-cli: Claude Code agents as a crew
   maitre-cli rule add "<mistake>" [--guard <file>] [--repo <name>]
   maitre-cli rule remove <number> [--repo <name>]
   maitre-cli improve                                     where maitre-cli got in the way, most frequent first
+  maitre-cli improve run [<n>] [--chef <room>]           start a brigade on maitre-cli's own clone for one group
   maitre-cli statusline                              one line for Claude Code's status line
 
 Run by a commis: maitre-cli crew report "<text>", maitre-cli crew ask "<question>"`;
@@ -295,9 +298,20 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
       return vocab(rest, env);
     case 'rule':
       return rule(rest, env);
-    case 'improve':
-      if (rest.length > 0) throw new Usage('improve');
-      return improve(env);
+    case 'improve': {
+      if (rest[0] !== 'run') {
+        if (rest.length > 0) throw new Usage('improve | improve run [<n>] [--chef <room>]');
+        return improve(env);
+      }
+      const { values, positionals } = parseArgs({ args: rest.slice(1), options: { chef: { type: 'string' } }, allowPositionals: true, strict: true });
+      const n = positionals[0] === undefined ? undefined : Number(positionals[0]);
+      if (positionals.length > 1 || (n !== undefined && !Number.isInteger(n))) throw new Usage('improve run [<n>] [--chef <room>]');
+      const chef = values.chef ?? env.MAITRE_CLI_ROOM;
+      if (!chef) throw new Error('no chef: run this inside maitre-cli claude, or pass --chef <room>');
+      const r = startImprovement({ chef, ...(n !== undefined ? { n } : {}) }, env);
+      print(`started ${r.room} on branch ${r.branch} to fix ${clean(r.improve ?? '')}`, `worktree: ${r.worktree}`, `follow the talk: maitre-cli crew talk ${r.room}`);
+      return 0;
+    }
     case 'statusline': {
       if (!env.MAITRE_CLI_ROOM) return 0;
       try {
