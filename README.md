@@ -377,8 +377,7 @@ Checked with the real Claude Code 2.1.346 and a real claude.ai login on Linux, o
 Not verified:
 
 - the news hook inside an interactive chef session;
-- removing the worktree of an improvement on Windows, where `node_modules` is a junction to the clone's. On Linux the clone's `node_modules` was intact after `crew archive`;
-- `improve`: no real `gh` or GitHub was used, only a stand-in in the tests. These are assumed and not checked: `gh pr checks --json name,bucket` and the value `pass`, `gh pr view --json state,mergedAt,headRefOid`, `gh pr merge --squash --match-head-commit --subject --body`, `gh pr create --base --head --title --body`, the `reviewThreads` of `gh api graphql`, and the shape of the items in `permission_denials` (`tool_name` and `tool_input`);
+- `improve`: `improve ship` has not run against GitHub. What it reads from `gh` (`pr checks`, `pr view` and the review threads) was compared with a real pull request; `gh pr create` and `gh pr merge` with its arguments, and the shape of the items in `permission_denials` (`tool_name` and `tool_input`), were not;
 - a real 429 or overloaded answer being tried again, and whether the session of a turn that failed on its first request can be resumed. Both are covered only by the stand-in;
 - a real stall, and whether stopping Claude also stops a command it was running;
 - the test rules being enough for the real pass to run a project's tests;

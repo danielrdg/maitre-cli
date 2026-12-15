@@ -16,5 +16,6 @@ if (files.length === 0) {
 const real = realpathSync.native(tmpdir());
 // Git for Windows' system config turns on core.autocrlf.
 const env = { ...process.env, TMPDIR: real, TEMP: real, TMP: real, GIT_CONFIG_NOSYSTEM: '1' };
-const res = spawnSync(process.execPath, ['--test', '--test-timeout=60000', ...files], { stdio: 'inherit', env });
+// The limit is for a whole file too, and the files that make many worktrees are slow on Windows.
+const res = spawnSync(process.execPath, ['--test', '--test-timeout=180000', ...files], { stdio: 'inherit', env });
 process.exit(res.status ?? 1);

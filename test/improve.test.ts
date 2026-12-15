@@ -99,6 +99,9 @@ test('no argument names the chef, the room or the folder, and one improvement fo
     const first = startImprovement({ chef: 'acme-billing', clone: s.repo, run, start: noStart }, s.env);
     assert.throws(() => startImprovement({ chef: 'acme-billing', clone: s.repo, run, start: noStart }, s.env), /already open/);
     archive(first.room, { discard: true }, s.env);
+    // The link goes with the worktree; what it points at stays.
+    assert.equal(existsSync(first.worktree!), false);
+    assert.ok(existsSync(join(s.repo, 'node_modules', 'typescript', 'bin', 'tsc')));
     const second = startImprovement({ chef: 'acme-billing', clone: s.repo, run, start: noStart }, s.env);
     assert.notEqual(first.branch, second.branch);
     assert.deepEqual([first.improve, second.improve], ['stalled:one', 'stalled:two']);

@@ -1,7 +1,7 @@
 // The brigade. A chef is a session the user opened; a commis is a headless Claude in its own git worktree,
 // watched by one detached supervisor process. Depth is one: a commis cannot have a crew.
 import { spawn } from 'node:child_process';
-import { closeSync, mkdirSync, openSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describeMark, getAccount, marks, pickAccount, priority } from './accounts.js';
@@ -419,6 +419,9 @@ export function prune(env: NodeJS.ProcessEnv = process.env, days: number = loadC
 
 function removeWorktree(r: Room, force: boolean): void {
   if (!r.repo || !r.worktree) return;
+  // An improvement's node_modules is a link to the clone's. On Windows git leaves the folder behind because of it.
+  const link = join(r.worktree, 'node_modules');
+  if (lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) unlinkSync(link);
   const done = git(r.repo, ['worktree', 'remove', ...(force ? ['--force'] : []), r.worktree]);
   if (done.ok) return;
   if (!force && !/is not a working tree|No such file/i.test(done.err)) throw new Error(`could not remove the worktree: ${done.err}`);
