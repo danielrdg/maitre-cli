@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dirs } from './paths.js';
 import { assertName, type Room } from './rooms.js';
+import { tidyPath } from './rules.js';
 
 export type Role = 'sous-chef' | 'cuisinier' | 'passe';
 export type Stage = 'plan' | 'critique' | 'cook' | 'review';
@@ -20,6 +21,10 @@ export interface Brigade {
   // The cases the pass wrote before the code existed. Kept here so that a pass that starts over, on another
   // account, still has them. Only ever sent to the pass.
   heldBack?: string;
+  // The pass has sent work back and not yet said what will catch those mistakes next time.
+  owesGuards?: boolean;
+  // It approved without saying so and was asked. It is asked once.
+  guardsAsked?: boolean;
   // One conversation per role, resumed when the work comes back to it.
   sessions: Partial<Record<Role, string>>;
 }
@@ -58,16 +63,36 @@ export const heldBackOf = (said: string): string | undefined =>
 // For a pass with no conversation to resume.
 export const remind = (b: Brigade | undefined): string => (b?.heldBack ? `Your held-back cases, written before any code existed:\n${b.heldBack}\n\n` : '');
 
+// A mistake the pass sent back, and the file that now fails when it returns, or why nothing can.
+export interface Guard {
+  mistake: string;
+  guard?: string;
+  why?: string;
+}
+
+// The lines under GUARDS in an approval: "- <mistake> => <file>" or "- <mistake> => none: <why>".
+export function guardsOf(said: string): Guard[] {
+  const section = said.split(/^[\s#*]*GUARDS[\s:*]*$/m).slice(1).at(-1) ?? '';
+  return section.split('\n').flatMap((l) => {
+    const m = /^\s*(?:[-*]|\d+[.)])\s+(.+)\s+=>\s+(.+)$/.exec(l);
+    if (!m) return [];
+    const none = /^none\b[\s:,.-]*(.*)$/i.exec(m[2]!.trim());
+    return [none ? { mistake: m[1]!, why: none[1] || 'no reason given' } : { mistake: m[1]!, guard: tidyPath(m[2]!) }];
+  });
+}
+
 export interface Step {
   // What the talk shows for the hand-over.
   note: string;
   // Set when the brigade is finished: the report.
   done?: string;
   patch?: Partial<Room>;
+  // Mistakes to remember for the next task in this repository.
+  learned?: Guard[];
 }
 
 // What happens after a station ends its turn having said `said`.
-export function advance(r: Room, said: string, o: { rounds: number; planReview: boolean }): Step {
+export function advance(r: Room, said: string, o: { rounds: number; planReview: boolean; changed?: string[] }): Step {
   const b = r.brigade!;
   const to = (stage: Stage, prompt: string, more: Partial<Brigade> = {}): Partial<Room> => {
     const next = { ...b, ...more, stage };
@@ -99,9 +124,24 @@ export function advance(r: Room, said: string, o: { rounds: number; planReview: 
   }
   const v = verdict(said);
   const rounds = b.round + 1;
-  if (v.approved) return { note: 'passe: approved', done: `Approved at the pass after ${rounds} review${rounds === 1 ? '' : 's'}.\n\n${v.notes}` };
-  if (rounds >= o.rounds) return { note: `passe: not approved after ${rounds} reviews`, done: `NOT approved at the pass after ${rounds} reviews. Still open:\n\n${v.notes}` };
-  return { note: 'passe → cuisinier: sent back', patch: to('cook', `The pass sent the work back:\n\n${v.notes}\n\nFix it, commit, and end with a short summary.`, { round: rounds }) };
+  if (v.approved) {
+    const guards = b.owesGuards ? guardsOf(said) : [];
+    // A check that the work does not contain is a promise, not a check.
+    const absent = guards.filter((g) => g.guard !== undefined && !(o.changed ?? []).includes(g.guard));
+    const missing = b.owesGuards && guards.length === 0 ? 'You sent work back in this task, and the approval has no GUARDS section.' : absent.length > 0 ? `These files are not among the ones the work adds or changes: ${absent.map((g) => g.guard).join(', ')}.` : undefined;
+    if (missing && !b.guardsAsked) {
+      return {
+        note: 'passe: approved, but not what will catch the mistakes next time',
+        patch: to('review', `${missing}\n\nFor each mistake you sent back, name the file in this work whose check fails if it returns. If there is none and one can be written, send the work back for it. Reply with your complete review, the GUARDS section and the verdict.`, { guardsAsked: true }),
+      };
+    }
+    const learned = guards.map((g) => (absent.includes(g) ? { mistake: g.mistake, why: `${g.guard} was named but is not part of the work` } : g));
+    const open = learned.filter((g) => g.guard === undefined);
+    const owed = missing && guards.length === 0 ? '\n\nThe pass sent work back but did not say what will catch those mistakes next time.' : open.length > 0 ? `\n\nNothing checks these mistakes yet:\n${open.map((g) => `- ${g.mistake} (${g.why})`).join('\n')}` : '';
+    return { note: 'passe: approved', learned, patch: { brigade: { ...b, owesGuards: undefined, guardsAsked: undefined } }, done: `Approved at the pass after ${rounds} review${rounds === 1 ? '' : 's'}.${owed}\n\n${v.notes}` };
+  }
+  if (rounds >= o.rounds) return { note: `passe: not approved after ${rounds} reviews`, patch: { brigade: { ...b, owesGuards: true, guardsAsked: undefined } }, done: `NOT approved at the pass after ${rounds} reviews. Still open:\n\n${v.notes}` };
+  return { note: 'passe → cuisinier: sent back', patch: to('cook', `The pass sent the work back:\n\n${v.notes}\n\nFix it. For each mistake in the code, also add a check that fails on the code as it was, so that it cannot come back unnoticed. Commit, and end with a short summary that names each check.`, { round: rounds, owesGuards: true, guardsAsked: undefined }) };
 }
 
 // ---- talk -----------------------------------------------------------------------------------------------

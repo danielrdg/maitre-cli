@@ -12,6 +12,7 @@ import { ghPrCheck, git, mustGit, pendingWork, type PrCheck } from './git.js';
 import { pickRepo } from './repos.js';
 import { dirs } from './paths.js';
 import { alive, killTree, onPath } from './proc.js';
+import { recall, repoKey, rules } from './rules.js';
 import { assertName, createRoom, isOpen, listRooms, openChildren, openRoom, readRoom, roomFile, updateRoom, type Room } from './rooms.js';
 import { clean } from './theme.js';
 
@@ -161,7 +162,7 @@ export function startSupervisor(room: string, env: NodeJS.ProcessEnv = process.e
 
 export type Start = typeof startSupervisor;
 
-export function commisBrief(r: { room: string; parent: string; branch: string }, task: string, self: string, brigade = false): string {
+export function commisBrief(r: { room: string; parent: string; branch: string }, task: string, self: string, brigade = false, mistakes: string[] = []): string {
   return [
     `You are ${r.room}, a commis of the chef session "${r.parent}". You work alone in this git worktree, on branch ${r.branch}.`,
     'Nobody is watching this session and nobody can answer a prompt while you run.',
@@ -170,6 +171,7 @@ export function commisBrief(r: { room: string; parent: string; branch: string },
       ? '- You are one station of a brigade working on this task in turns. Your role instructions say what to hand over; do not run crew report.'
       : `- When you are done, run \`${self} crew report "<what you did, what is left>"\` once.`,
     '- Commit your work. Do not push or open a pull request unless the task asks for it.',
+    ...(mistakes.length > 0 ? ['', 'Mistakes made before in this repository. Do not repeat them, and leave the checks that catch them in place:', ...mistakes] : []),
     '',
     'Task:',
     task,
@@ -206,7 +208,7 @@ export function spawnCommis(o: SpawnOpts, env: NodeJS.ProcessEnv = process.env, 
   let branch = `crew/${room}`;
   for (let i = 2; git(top.out, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).ok; i++) branch = `crew/${room}-${i}`;
   const worktree = join(dirs(env).state, 'worktrees', room);
-  const brief = commisBrief({ room, parent: chef.room, branch }, o.brief, selfCommand(env), o.brigade);
+  const brief = commisBrief({ room, parent: chef.room, branch }, o.brief, selfCommand(env), o.brigade, recall(rules(repoKey(top.out), env)));
   const model = o.model ?? config.crew.model;
   const tools = config.crew.detectTests ? testRules(top.out) : [];
   const runners = o.brigade && config.crew.detectRunners ? runnerRules(top.out) : [];

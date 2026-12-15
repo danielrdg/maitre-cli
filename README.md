@@ -88,10 +88,11 @@ A commis is not one session. Its task passes through stations, each a separate C
 
 The cuisinier fixes what the pass sent back and the pass looks again, up to `rounds` reviews (3). The report then says whether the work was approved, and what is still open if it was not. A plan the pass objects to is revised once.
 
-Three rules are enforced by `maitre-cli`, not left to the prompts:
+Four rules are enforced by `maitre-cli`, not left to the prompts:
 
 - The pass's test cases are held back. They are written before the code and never shown to the sous-chef or the cuisinier, so the work cannot be shaped to pass them. The cuisinier only learns of a case that failed.
 - Only a last line of `VERDICT: APPROVED` approves. A review with no verdict counts as sent back.
+- A pass that sent work back cannot just approve the fix. It has to name, for each mistake, the file whose check now fails if the mistake returns, and `maitre-cli` compares that file with the commits (see Rules from mistakes).
 - The sous-chef and the pass run without `Edit` and `Write`. The pass may still start the repository's interpreter for its cases (see Tests).
 
 Watch them talk while they work:
@@ -108,6 +109,26 @@ Each role is a markdown file in [`roles/`](roles). A file with the same name in 
 A brigade costs several sessions per task, two of them on the most expensive models. `crew show <room>` says what each station cost, and `crew` has a cost column in a terminal 90 columns wide or more. The figures are the ones Claude Code reports, at API prices, also on a subscription.
 
 The held-back cases are also kept in the room's record. A pass that has to start a new conversation, after a move to another account, is given them again. No other station is.
+
+## Rules from mistakes
+
+A mistake found in code the crew wrote becomes a check in that repository, so that the same mistake fails by itself the next time.
+
+- When the pass sends work back, the cuisinier also adds a check that fails on the code as it was: a test, a lint rule, a type, or something the project's CI runs.
+- To approve, the pass lists each mistake with the file that holds its check, or the reason no machine can check it. If the list is missing, or names a file the work does not touch, the pass is asked once more. What is still owed then is written in the report.
+- The list is kept per repository in `rules.json`, next to `config.json`. Every later commis in that repository gets it in its brief.
+
+For a mistake found outside a brigade, in a review, in CI or by you, the chef session is told to add the check and save it. By hand:
+
+```sh
+maitre-cli rule                                        # the list for this repository
+maitre-cli rule add "never print a label on the line of a command" --guard test/map.test.mjs
+maitre-cli rule remove 3
+```
+
+Without `--guard` a mistake is kept as one that nothing checks yet; saving it again with `--guard` settles it. `--repo <name>` picks another repository.
+
+`maitre-cli` confirms that the named file is part of the work. Whether its check really catches the mistake is the pass's judgement. A `--solo` commis gets the list but has no pass to hold it to this.
 
 ## The crew
 
