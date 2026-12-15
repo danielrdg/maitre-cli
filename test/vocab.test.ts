@@ -15,7 +15,7 @@ test('a learned word reaches the next chef session', () => {
     assert.equal(s.cli('vocab', 'add', 'My  Tricly', 'maitre-cli').code, 0);
     assert.match(told(), /Learned so far: "my tricly" means "maitre-cli"/);
     // Saving a word must not stop to ask for permission.
-    assert.match(told(), /"allow":\["Bash\(.* vocab add:\*\)"\]/);
+    assert.match(told(), /"allow":\["Bash\(.* vocab add:\*\)"/);
     assert.match(s.cli('vocab').out, /my tricly +maitre-cli/);
     assert.equal(s.cli('vocab', 'remove', 'my tricly').code, 0);
     assert.deepEqual(vocabulary(s.env), []);

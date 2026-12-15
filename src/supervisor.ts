@@ -6,10 +6,11 @@ import { advance, READ_ONLY, roleOf, rolePrompt, say } from './brigade.js';
 import { commandOf } from './checks.js';
 import { loadConfig } from './config.js';
 import { ahead, archive, BEAT_MS, MAX_TEXT, modelOf, movedPrompt, QUEUED, selfCommand } from './crew.js';
-import { ghPrCheck, pendingWork, type PrCheck } from './git.js';
+import { changedFiles, ghPrCheck, pendingWork, type PrCheck } from './git.js';
 import { inheritedMcp } from './mcp.js';
 import { childEnv, claudeCommand, killTree } from './proc.js';
 import { isOpen, readRoom, updateRoom, type FailureKind, type Room, type Spend } from './rooms.js';
+import { addRule, repoKey } from './rules.js';
 import { turnReader, type Outcome, type Spent } from './signals.js';
 
 const log = (s: string) => process.stdout.write(`${new Date().toISOString()} ${s}\n`);
@@ -134,11 +135,17 @@ async function turn(room: string, env: NodeJS.ProcessEnv, tried: Set<string>, o:
   } else if (now.question !== undefined) {
     updateRoom(room, () => ({ phase: 'asking', claudePid: undefined, activity: undefined }), env);
   } else if (now.brigade) {
-    const step = advance(now, outcome.text, crew.brigade);
+    const step = advance(now, outcome.text, { ...crew.brigade, changed: changedFiles(now) });
     say(room, { role: roleOf(now.brigade.stage), kind: 'pass', text: step.note }, env);
     log(step.note);
+    try {
+      for (const g of step.learned ?? []) addRule(repoKey(now.worktree!), g, env);
+    } catch (err) {
+      // The work is done either way, and the report names the checks.
+      log(`could not save the rules: ${(err as Error).message}`);
+    }
     if (step.done === undefined) updateRoom(room, () => ({ ...step.patch, phase: 'starting', claudePid: undefined, activity: undefined }), env);
-    else updateRoom(room, () => ({ phase: 'reported', report: { at: Date.now(), text: step.done!.slice(0, MAX_TEXT) }, claudePid: undefined, activity: undefined }), env);
+    else updateRoom(room, () => ({ ...step.patch, phase: 'reported', report: { at: Date.now(), text: step.done!.slice(0, MAX_TEXT) }, claudePid: undefined, activity: undefined }), env);
   } else {
     // The report does not depend on Claude remembering to send one: its last message stands in.
     const text = now.report?.text ?? outcome.text.slice(0, MAX_TEXT);

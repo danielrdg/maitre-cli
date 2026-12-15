@@ -29,6 +29,13 @@ export const ghPrCheck: PrCheck = (cwd, branch) => {
   }
 };
 
+// The files the commits of a commis add or change. A file it deletes is not one of them.
+export function changedFiles(room: Room): string[] {
+  if (!room.worktree || !room.base) return [];
+  const r = git(room.worktree, ['-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', '--diff-filter=d', `${room.base}...HEAD`]);
+  return r.ok && r.out !== '' ? r.out.split('\n') : [];
+}
+
 // Why the worktree cannot be removed yet, or undefined when nothing would be lost. When in doubt, it is pending.
 export function pendingWork(room: Room, prCheck: PrCheck = ghPrCheck): string | undefined {
   const { worktree, base, baseBranch } = room;

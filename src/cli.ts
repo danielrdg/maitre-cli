@@ -1,5 +1,6 @@
 // The command line.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
 import { accountCommand } from './account-cli.js';
 import { parse, Usage } from './args.js';
 import { readTalk, type Line } from './brigade.js';
@@ -7,7 +8,10 @@ import { chefName, openChef, runChef } from './chef.js';
 import { loadConfig } from './config.js';
 import { canRunTests, commandOf } from './checks.js';
 import { adopt, answer, archive, ask, crewTree, logFile, news, prune, relink, report, spawnCommis } from './crew.js';
+import { pickRepo } from './repos.js';
 import { isOpen, listRooms, readRoom } from './rooms.js';
+import { addRule, removeRule, repoKey, rules, tidyPath } from './rules.js';
+import { git } from './git.js';
 import { supervise } from './supervisor.js';
 import { clean, lookOf, painter, type Paint } from './theme.js';
 import { money, renderCrew, renderDoctor, ROLE_TONE, statusLine } from './view.js';
@@ -38,6 +42,9 @@ export const USAGE = `maitre-cli: Claude Code agents as a crew
   maitre-cli account remove <name>                       (its directory is kept)
   maitre-cli vocab                                       words voice dictation gets wrong
   maitre-cli vocab add "<heard>" "<meant>" | remove "<heard>"
+  maitre-cli rule [--repo <name>]                        mistakes found here, and the check that catches each
+  maitre-cli rule add "<mistake>" [--guard <file>] [--repo <name>]
+  maitre-cli rule remove <number> [--repo <name>]
   maitre-cli statusline                                  one line for Claude Code's status line
 
 Run by a commis: maitre-cli crew report "<text>", maitre-cli crew ask "<question>"`;
@@ -231,6 +238,29 @@ function vocab(argv: string[], env: NodeJS.ProcessEnv): number {
   return 0;
 }
 
+function rule(argv: string[], env: NodeJS.ProcessEnv): number {
+  const sub = argv[0] === 'add' || argv[0] === 'remove' || argv[0] === 'list' ? argv[0] : undefined;
+  const { values: v, positionals } = parse(sub ? argv.slice(1) : argv, { guard: { type: 'string' }, repo: { type: 'string' } }, sub === 'add' || sub === 'remove' ? 1 : 0);
+  if (v.guard !== undefined && sub !== 'add') throw new Usage('--guard goes with rule add');
+  const cwd = process.cwd();
+  const root = (env.MAITRE_CLI_ROOM && readRoom(env.MAITRE_CLI_ROOM, env)?.cwd) || cwd;
+  const top = git(pickRepo({ root, cwd, ...(v.repo ? { wanted: v.repo } : {}) }), ['rev-parse', '--show-toplevel']).out;
+  const key = repoKey(top);
+  if (sub === 'add') {
+    const guard = v.guard === undefined ? undefined : tidyPath(v.guard);
+    // Relative to the top of the repository, so it means the same from any folder and any clone.
+    if (guard !== undefined && (isAbsolute(guard) || guard.split('/').includes('..') || !existsSync(join(top, guard)))) throw new Error(`no file ${guard} in ${top}; give its path from the top of the repository`);
+    const r = addRule(key, { mistake: positionals[0]!, ...(guard !== undefined ? { guard } : {}) }, env);
+    print(`saved for ${clean(key)}: ${clean(r.mistake)}`, r.guard ? `checked by ${clean(r.guard)}` : 'nothing checks this yet; add a check and save it again with --guard');
+  } else if (sub === 'remove') {
+    print(`removed from ${clean(key)}: ${clean(removeRule(key, Number(positionals[0]), env).mistake)}`);
+  } else {
+    const list = rules(key, env);
+    print(...(list.length > 0 ? list.flatMap((r, i) => [`${i + 1}. ${clean(r.mistake)}`, `   ${r.guard ? `checked by ${clean(r.guard)}${existsSync(join(top, r.guard)) ? '' : ' (not in this checkout)'}` : `nothing checks this yet${r.why ? `: ${clean(r.why)}` : ''}`}`]) : [`no rules saved for ${clean(key)}`]));
+  }
+  return 0;
+}
+
 export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env): Promise<number> {
   const [cmd, ...rest] = argv;
   switch (cmd) {
@@ -242,6 +272,8 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
       return accountCommand(rest, env);
     case 'vocab':
       return vocab(rest, env);
+    case 'rule':
+      return rule(rest, env);
     case 'statusline': {
       if (!env.MAITRE_CLI_ROOM) return 0;
       try {

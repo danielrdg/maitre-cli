@@ -62,6 +62,7 @@ const guide = (self: string, room: string, repos: string[], words: [string, stri
       : []),
     'The user may dictate by voice, often mixing their language with English technical terms, so some words arrive misspelled or replaced by ones that sound alike. Read an odd word as the term it sounds like (maitre-cli, GitHub, a repository, branch or file here) and use the correct spelling in briefs. Ask when you cannot tell.',
     `When the user corrects such a word or confirms your guess, save it: ${self} vocab add "<as it arrived>" "<what was meant>". Never save a guess.`,
+    `When a mistake turns up in code that you or the crew wrote (in a review, in CI, or found by the user), do not only fix it: add a check to that repository that fails if it comes back (a test, a lint rule, a type or a CI check, whichever catches the whole class), see it fail on the old code, and save it: ${self} rule add "<the mistake, as a rule for next time>" --guard <file of the check>${repos.length > 0 ? ' --repo <name>' : ''}. Without --guard it is kept as still owed. Every later commis in that repository is told. A brigade does this by itself for what its own reviewer sends back.`,
     ...(words.length > 0 ? [`Learned so far: ${learned(words).join('; ')}.`] : []),
   ].join('\n');
 
@@ -77,7 +78,7 @@ export function chefArgs(room: string, args: string[], env: NodeJS.ProcessEnv, c
     // What this prints is added to the user's next message, so the chef hears of a report or a question
     // without anybody running crew.
     const news = config.news ? { hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: `${self} crew news`, timeout: 10 }] }] } } : {};
-    extra.push('--settings', JSON.stringify({ ...statusLine, ...news, permissions: { allow: [`Bash(${self} vocab add:*)`] } }));
+    extra.push('--settings', JSON.stringify({ ...statusLine, ...news, permissions: { allow: [`Bash(${self} vocab add:*)`, `Bash(${self} rule add:*)`] } }));
   }
   if (!has('--append-system-prompt')) extra.push('--append-system-prompt', guide(self, room, inRepo(cwd) ? [] : findRepos(cwd), vocabulary(env)));
   return [...extra, ...out];

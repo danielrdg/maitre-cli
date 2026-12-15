@@ -59,8 +59,8 @@ const self = join(here, '..', 'bin', 'maitre-cli.js');
 
 if (mode === 'ask' && !resume && (role ?? 'sous-chef') === 'sous-chef') spawnSync(process.execPath, [self, 'crew', 'ask', 'Postgres or SQLite?'], { stdio: 'ignore' });
 if (mode === 'report') spawnSync(process.execPath, [self, 'crew', 'report', 'patched the parser, tests pass'], { stdio: 'ignore' });
-if (mode === 'dirty' || mode === 'commit') writeFileSync('work.txt', 'half done\n');
-if (mode === 'commit') {
+if (mode === 'dirty' || mode === 'commit' || (mode === 'guard' && role === 'cuisinier')) writeFileSync('work.txt', 'half done\n');
+if (mode === 'commit' || (mode === 'guard' && role === 'cuisinier')) {
   git('add', 'work.txt');
   git('commit', '-m', 'work');
 }
@@ -76,9 +76,12 @@ let speech;
 if (role === 'sous-chef') speech = /objected/.test(prompt) ? 'PLAN v2: do it the other way' : 'PLAN v1: do it';
 if (role === 'cuisinier') speech = /sent the work back/.test(prompt) ? 'fixed what the pass asked' : 'cooked it';
 if (role === 'passe') {
-  const review = /work is ready/.test(prompt);
-  const reject = review ? mode === 'reject-always' || (mode === 'reject-once' && reviews === 0) : mode === 'reject-plan' && critiques === 0;
-  speech = reject ? '1. the edge case is wrong\nHELD BACK\nsecret case\nVERDICT: CHANGES' : 'tasted it\nVERDICT: APPROVED';
+  const review = /work is ready|GUARDS section/.test(prompt);
+  const reject = review ? mode === 'reject-always' || ((mode === 'reject-once' || mode.startsWith('guard')) && reviews === 0) : mode === 'reject-plan' && critiques === 0;
+  // What it says will catch the mistake it sent back.
+  const named = mode === 'guard-absent' ? 'test/nowhere.test.js' : mode === 'guard' ? 'work.txt' : 'none: the fake writes no code';
+  const guards = review && reviews > 0 && mode !== 'guard-forgotten' ? `\nGUARDS\n- the edge case is wrong => ${named}` : '';
+  speech = reject ? '1. the edge case is wrong\nHELD BACK\nsecret case\nVERDICT: CHANGES' : `tasted it${guards}\nVERDICT: APPROVED`;
 }
 
 const errors = ['usage-limit', 'billing', 'auth', 'throttled', 'overloaded'];
