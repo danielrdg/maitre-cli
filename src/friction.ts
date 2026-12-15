@@ -90,12 +90,16 @@ export function signature(e: Event, names: string[] = []): string {
 export const lacksDependencies = (question: string): boolean =>
   /\b(?:npm|pnpm|yarn)\s+(?:ci|install)\b|node_modules|\b(?:not|never)\s+(?:been\s+)?installed\b|\b(?:missing|without|no)\b.{0,30}\bdependenc/i.test(question);
 
+const isGroup = (g: unknown): g is Group =>
+  isObject(g) && typeof g.sig === 'string' && typeof g.kind === 'string' && typeof g.sample === 'string' && [g.count, g.first, g.last].every((n) => typeof n === 'number') && Array.isArray(g.rooms) && g.rooms.every((r) => typeof r === 'string');
+const isTry = (t: unknown): t is Try => isObject(t) && typeof t.sig === 'string' && typeof t.room === 'string' && typeof t.branch === 'string' && typeof t.at === 'number';
+
 export function frictionOf(env: NodeJS.ProcessEnv = process.env): Friction {
   try {
     const raw = readJson(file(env));
     if (!isObject(raw)) return { groups: {}, tries: [] };
-    const groups = isObject(raw.groups) ? raw.groups : {};
-    return { groups: groups as Record<string, Group>, tries: Array.isArray(raw.tries) ? (raw.tries as Try[]) : [] };
+    const groups = isObject(raw.groups) ? Object.entries(raw.groups).filter(([, g]) => isGroup(g)) : [];
+    return { groups: Object.fromEntries(groups) as Record<string, Group>, tries: Array.isArray(raw.tries) ? raw.tries.filter(isTry) : [] };
   } catch {
     return { groups: {}, tries: [] };
   }
@@ -116,8 +120,9 @@ export function changeFriction<T>(env: NodeJS.ProcessEnv, edit: (f: Friction) =>
 
 // The names that must not reach a signature: this room, its chef and every account.
 function namesOf(room: string, env: NodeJS.ProcessEnv): string[] {
-  const parent = readRoom(room, env)?.parent;
-  return [room, ...(parent ? [parent] : []), ...loadConfig(env, () => {}).accounts.map((a) => a.name)];
+  const r = readRoom(room, env);
+  // The account of the room too: it may be one the config no longer has, which is just when it is named.
+  return [room, ...(r?.parent ? [r.parent] : []), ...(r?.account ? [r.account] : []), ...loadConfig(env, () => {}).accounts.map((a) => a.name)];
 }
 
 // One turn counts a signature once, however often it happened in it.

@@ -170,6 +170,36 @@ test('a commis that asks for installed dependencies is recorded', async () => {
   }
 });
 
+test('the account of the room is masked even when the config no longer has it', async () => {
+  const s = setup();
+  try {
+    const r = spawnCommis({ chef: 'app', name: 'job', brief: 'go', cwd: s.repo, brigade: false, account: 'acme-work' }, s.env, () => {});
+    // The account is removed after the commis was started: the turn then fails by naming it.
+    s.config({ crew: { coolMinutes: 0, retries: 0 } });
+    await supervise(r.room, s.env, { prCheck: () => ({ open: [] }) });
+    const [g] = frictionGroups(s.env);
+    assert.equal(g!.sig, 'failed:error:no account named <name>; see maitre-cli account list');
+    assert.match(g!.sample, /acme-work/);
+    assert.doesNotMatch(JSON.stringify(sigs(s)), /acme/);
+  } finally {
+    s.done();
+  }
+});
+
+test('a friction file with a malformed group or try is read without the bad entries', () => {
+  const s = setup();
+  try {
+    const good = { sig: 'not-approved', kind: 'not-approved', count: 2, first: 1, last: 2, rooms: ['a'], sample: 's' };
+    writeFileSync(join(s.home, 'state', 'friction.json'), JSON.stringify({ groups: { bad: { sig: 'bad' }, other: 5, good }, tries: [{ sig: 'x' }, 7] }));
+    assert.deepEqual(frictionGroups(s.env).map((g) => g.sig), ['not-approved']);
+    const out = s.cli('improve');
+    assert.equal(out.code, 0, out.err);
+    assert.match(out.out, /1\. 2× not-approved/);
+  } finally {
+    s.done();
+  }
+});
+
 test('improve lists the most frequent group first', () => {
   const s = setup();
   try {

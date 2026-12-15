@@ -22,6 +22,7 @@ const alone: [string, Partial<GateInput>, RegExp][] = [
   ['a commit came after the approval', { head: 'b'.repeat(40) }, /^head: /],
   ['a review thread is open', { unresolved: 1 }, /^review threads: 1 unresolved/],
   ['the threads could not be read', { unresolved: 'unknown' }, /^review threads: could not read them all/],
+  ['the changed files could not be read', { files: 'unknown' }, /^protected files: the changed files could not be read/],
   ['a protected file changed', { files: ['src/view.ts', 'src/checks.ts'] }, /^protected files: src\/checks\.ts/],
 ];
 for (const [what, change, message] of alone) {

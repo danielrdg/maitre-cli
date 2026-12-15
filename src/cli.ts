@@ -52,7 +52,7 @@ export const USAGE = `maitre-cli: Claude Code agents as a crew
   maitre-cli improve                                     where maitre-cli got in the way, most frequent first
   maitre-cli improve run [<n>] [--chef <room>]           start a brigade on maitre-cli's own clone for one group
   maitre-cli improve ship <room>                         open the pull request for an approved fix, and merge it only through the gates
-  maitre-cli statusline                              one line for Claude Code's status line
+  maitre-cli statusline                                  one line for Claude Code's status line
 
 Run by a commis: maitre-cli crew report "<text>", maitre-cli crew ask "<question>"`;
 

@@ -50,15 +50,17 @@ export interface GateInput {
   approved: string;
   // 'unknown' when the threads could not all be read.
   unresolved: number | 'unknown';
-  files: string[];
+  // 'unknown' when the diff could not be read.
+  files: string[] | 'unknown';
 }
 
 // The gates that need no waiting for CI.
 export function earlyGates(i: Pick<GateInput, 'merge' | 'head' | 'approved' | 'files'>): string[] {
-  const hits = protectedHits(i.files);
+  const hits = i.files === 'unknown' ? [] : protectedHits(i.files);
   return [
     ...(i.merge ? [] : ['improve.merge: it is not true in config.json']),
     ...(i.head === i.approved ? [] : [`head: GitHub has ${i.head.slice(0, 12)}, the pass approved ${i.approved.slice(0, 12)}`]),
+    ...(i.files === 'unknown' ? ['protected files: the changed files could not be read'] : []),
     ...(hits.length === 0 ? [] : [`protected files: ${hits.slice(0, 5).join(', ')}${hits.length > 5 ? `, and ${hits.length - 5} more` : ''} wait for you`]),
   ];
 }

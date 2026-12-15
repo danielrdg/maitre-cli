@@ -7,7 +7,7 @@ import { openChef } from '../src/chef.js';
 import { answer, archive, spawnCommis } from '../src/crew.js';
 import { supervise } from '../src/supervisor.js';
 import { updateRoom, readRoom } from '../src/rooms.js';
-import { changeFriction, frictionOf, recordFriction } from '../src/friction.js';
+import { changeFriction, frictionOf, recordFriction, type Event } from '../src/friction.js';
 import { git } from '../src/git.js';
 import { autoPick, defaultRun, eligible, improveBrief, selfClone, ship, startImprovement, type Run } from '../src/improve.js';
 import { sandbox, type Sandbox } from './sandbox.js';
@@ -183,7 +183,7 @@ function fakeGh(calls: string[][]) {
     calls.push([cmd, ...args]);
     if (cmd === 'build') return { ok: true, out: '', err: '' };
     if (cmd === 'git') return defaultRun(cmd, args, cwd);
-    const pushed = calls.find((c) => c[0] === 'git' && c[1] === 'push')?.[3]?.split(':')[0];
+    const pushed = calls.filter((c) => c[0] === 'git' && c[1] === 'push').at(-1)?.[3]?.split(':')[0];
     const out = (v: unknown, ok = true) => ({ ok, out: JSON.stringify(v), err: '' });
     if (args[1] === 'create') return { ok: true, out: 'https://github.com/o/r/pull/7', err: '' };
     if (args[1] === 'view') return out({ state: gh.state, mergedAt: gh.state === 'MERGED' ? gh.mergedAt : null, headRefOid: gh.head ?? pushed });
@@ -196,9 +196,9 @@ function fakeGh(calls: string[][]) {
 }
 
 // A finished fix: one commit in the worktree, approved by the pass.
-function approved(merge: boolean, files: Record<string, string | null> = { 'src/view.ts': 'export const v = 1;\n' }, message = 'fix: stalled', group = 'acme-billing-job') {
+function approved(merge: boolean, files: Record<string, string | null> = { 'src/view.ts': 'export const v = 1;\n' }, message = 'fix: stalled', group = 'acme-billing-job', event: Event = { kind: 'denied', detail: 'Bash', text: SAMPLE }) {
   const t = setup('app', merge);
-  recordFriction(group, [{ kind: 'denied', detail: 'Bash', text: SAMPLE }], t.s.env);
+  recordFriction(group, [event], t.s.env);
   const calls: string[][] = [];
   const f = fakeGh(calls);
   const r = startImprovement({ chef: 'app', clone: t.s.repo, run: f.run, start: noStart }, t.s.env);
@@ -318,6 +318,90 @@ test('a new commit on GitHub, a protected file or an open thread each keep the m
     } finally {
       a.s.done();
     }
+  }
+});
+
+const merges = (a: { calls: string[][] }) => a.calls.filter((c) => c[2] === 'merge');
+const waiting = [{ name: 'test', bucket: 'pending' }];
+
+test('an open pull request is shipped only as approved now: a withdrawn approval stops the merge', async () => {
+  const a = approved(true);
+  try {
+    a.gh.checks = waiting;
+    assert.match((await a.shipIt()).join('\n'), /left open: checks/);
+    // The room went back to work; CI turns green meanwhile.
+    updateRoom(a.r.room, () => ({ phase: 'working', approval: undefined }), a.s.env);
+    a.gh.checks = [{ name: 'test', bucket: 'pass' }];
+    await assert.rejects(a.shipIt(), /has not reported yet/);
+    assert.deepEqual(merges(a), []);
+  } finally {
+    a.s.done();
+  }
+});
+
+test('an open pull request gets the newly approved commit, and the old one is never merged', async () => {
+  const a = approved(true);
+  try {
+    a.gh.checks = waiting;
+    await a.shipIt();
+    const next = commit(a.r.worktree!, 'fix: stalled, again', { 'src/other.ts': 'export const o = 1;\n' });
+    updateRoom(a.r.room, () => ({ phase: 'reported', approval: { head: next, owed: false } }), a.s.env);
+    a.gh.checks = [{ name: 'test', bucket: 'pass' }];
+    a.calls.length = 0;
+    assert.match((await a.shipIt()).join('\n'), /merged PR #7/);
+    assert.deepEqual(a.calls.find((c) => c[1] === 'push'), ['git', 'push', 'origin', `${next}:refs/heads/${frictionOf(a.s.env).tries[0]!.branch}`]);
+    assert.deepEqual(merges(a).map((c) => c[c.indexOf('--match-head-commit') + 1]), [next]);
+    assert.notEqual(next, a.head);
+  } finally {
+    a.s.done();
+  }
+});
+
+test('when the changed files cannot be read, nothing is merged', async () => {
+  const a = approved(true);
+  try {
+    a.gh.checks = waiting;
+    await a.shipIt();
+    a.gh.checks = [{ name: 'test', bucket: 'pass' }];
+    // No fetch, and no origin/main to find a merge base with.
+    git(a.s.repo, ['update-ref', '-d', 'refs/remotes/origin/main']);
+    a.calls.length = 0;
+    const out = (await ship(a.r.room, { clone: a.s.repo, run: (cmd, args, cwd) => (cmd === 'git' && args[0] === 'fetch' ? { ok: false, out: '', err: 'offline' } : a.run(cmd, args, cwd)), pollMs: 1, waitMs: 20 }, a.s.env)).join('\n');
+    assert.match(out, /the changed files could not be read/);
+    assert.deepEqual(merges(a), []);
+  } finally {
+    a.s.done();
+  }
+});
+
+test('citing the signature is no leak, but the rest of the sample still is', async () => {
+  const text = 'Claude printed nothing for 20 minutes and was stopped';
+  const sig = 'stalled:claude printed nothing for <n> minutes and was stopped';
+  const event: Event = { kind: 'stalled', detail: '', text };
+  const a = approved(false, undefined, `fix: ${sig} (seen 3 times)`, 'acme-billing-job', event);
+  try {
+    assert.match((await a.shipIt()).join('\n'), /opened PR #7/);
+  } finally {
+    a.s.done();
+  }
+  const b = approved(false, { 'src/view.ts': `// ${text.toLowerCase()}\n` }, `fix: ${sig}`, 'acme-billing-job', event);
+  try {
+    await assert.rejects(b.shipIt(), /friction log/);
+  } finally {
+    b.s.done();
+  }
+});
+
+test('a start that fails after the room exists takes the room back, so the next one can start', () => {
+  const { s, run } = setup();
+  try {
+    friction(s, ['one', 1]);
+    assert.throws(() => startImprovement({ chef: 'app', clone: s.repo, run, start: () => { throw new Error('cannot start'); } }, s.env), /cannot start/);
+    assert.deepEqual(frictionOf(s.env).tries, []);
+    assert.equal(readRoom('app-improve', s.env)!.archivedAt !== undefined, true);
+    assert.equal(startImprovement({ chef: 'app', clone: s.repo, run, start: noStart }, s.env).improve, 'stalled:one');
+  } finally {
+    s.done();
   }
 });
 

@@ -5,7 +5,7 @@ import { appendFileSync, existsSync, readFileSync, realpathSync, symlinkSync } f
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { byFrequency, changeFriction, frictionOf, type Friction, type Group, type Try } from './friction.js';
-import { spawnCommis, startSupervisor, type Start } from './crew.js';
+import { archive, spawnCommis, startSupervisor, type Start } from './crew.js';
 import { isObject, loadConfig } from './config.js';
 import { earlyGates, mergeGates, type Check } from './gates.js';
 import { git } from './git.js';
@@ -146,6 +146,12 @@ export function startImprovement(o: StartOpts, env: NodeJS.ProcessEnv = process.
     return readRoom(room, env)!;
   } catch (err) {
     unreserve();
+    // A room left open would block the next improvement. Only the one made for this branch is removed.
+    try {
+      if (readRoom(room, env)?.branch === mine.branch) archive(room, { discard: true }, env);
+    } catch {
+      // The first error is the one to tell.
+    }
     throw err;
   }
 }
@@ -172,12 +178,13 @@ const sleep = (ms: number) => new Promise((f) => setTimeout(f, ms));
 
 // Heuristic: the pull request goes to a public place, and the friction log came from private work.
 // Looks for room names (whole words) and a stretch of the sample in the messages and in the added lines.
-function leaks(worktree: string, base: string, head: string, g: Group | undefined): string | undefined {
+function leaks(worktree: string, base: string, head: string, g: Group | undefined, sig: string): string | undefined {
   const messages = git(worktree, ['log', '--format=%B', `${base}..${head}`]);
   const diff = git(worktree, ['diff', '-U0', `${base}..${head}`]);
   if (!messages.ok || !diff.ok) return 'the commits could not be read to look for text of the friction log';
   if (!g) return undefined;
-  const text = [messages.out, ...diff.out.split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++'))].join('\n').toLowerCase();
+  // The signature may be cited: the pull request title carries it. Only what goes beyond it counts.
+  const text = [messages.out, ...diff.out.split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++'))].join('\n').toLowerCase().replaceAll(sig.toLowerCase(), '');
   for (const name of g.rooms.filter((n) => n.length >= 5)) if (new RegExp(`(?<![\\w-])${escape(name.toLowerCase())}(?![\\w-])`).test(text)) return `the work mentions the room ${name}`;
   const sample = g.sample.toLowerCase();
   for (let i = 0; sample.length >= 24 && i + 24 <= sample.length; i++) if (text.includes(sample.slice(i, i + 24))) return 'the work repeats text of the friction log';
@@ -222,7 +229,6 @@ export async function ship(room: string, o: ShipOpts = {}, env: NodeJS.ProcessEn
   };
 
   let n = t.pr;
-  let approved = t.head;
   if (n !== undefined) {
     const v = view(n);
     if (v?.state === 'MERGED') {
@@ -230,19 +236,28 @@ export async function ship(room: string, o: ShipOpts = {}, env: NodeJS.ProcessEn
       return [`PR #${n} is merged`, ...afterMerge(clone, run)];
     }
     if (v?.state === 'CLOSED') return done(`PR #${n} was closed without merging`);
-  } else {
-    if (r.phase !== 'reported' && r.phase !== 'napping') throw new Error(`${room} has not reported yet (${r.phase})`);
-    if (!r.approval) throw new Error(`the pass has not approved the work of ${room}`);
-    if (r.approval.owed) throw new Error(`the pass approved ${room} but a mistake still has no check or reason; see its report`);
-    if (!r.worktree || !existsSync(r.worktree) || !r.base) throw new Error(`the worktree of ${room} is gone`);
-    if (git(r.worktree, ['rev-parse', 'HEAD']).out !== r.approval.head) throw new Error(`${room} has a commit that the pass did not approve`);
-    if (git(r.worktree, ['status', '--porcelain']).out !== '') throw new Error(`the worktree of ${room} is not clean`);
-    if (git(r.worktree, ['rev-list', '--count', `${r.base}..HEAD`]).out === '0') return done('nothing to ship: no change');
-    const leak = leaks(r.worktree, r.base, r.approval.head, g);
-    if (leak) throw new Error(`not shipped: ${leak}. Remove it from the commits, or discard them`);
-    approved = r.approval.head;
+  }
+  // The same refusals whether the pull request exists or not: what is merged is the work as approved now.
+  if (r.phase !== 'reported' && r.phase !== 'napping') throw new Error(`${room} has not reported yet (${r.phase})`);
+  if (!r.approval) throw new Error(`the pass has not approved the work of ${room}`);
+  if (r.approval.owed) throw new Error(`the pass approved ${room} but a mistake still has no check or reason; see its report`);
+  if (!r.worktree || !existsSync(r.worktree) || !r.base) throw new Error(`the worktree of ${room} is gone`);
+  if (git(r.worktree, ['rev-parse', 'HEAD']).out !== r.approval.head) throw new Error(`${room} has a commit that the pass did not approve`);
+  if (git(r.worktree, ['status', '--porcelain']).out !== '') throw new Error(`the worktree of ${room} is not clean`);
+  if (n === undefined && git(r.worktree, ['rev-list', '--count', `${r.base}..HEAD`]).out === '0') return done('nothing to ship: no change');
+  const leak = leaks(r.worktree, r.base, r.approval.head, g, t.sig);
+  if (leak) throw new Error(`not shipped: ${leak}. Remove it from the commits, or discard them`);
+  const approved = r.approval.head;
+  if (n === undefined || t.head !== approved) {
+    // Without a plus: a head that is not a fast-forward of the branch is refused, and the pull request stays as it is.
     const pushed = run('git', ['push', 'origin', `${approved}:refs/heads/${t.branch}`], clone);
     if (!pushed.ok) return done(`push failed: ${pushed.err.split('\n')[0]}`);
+    if (n !== undefined) {
+      setTry(env, t.branch, { head: approved });
+      lines.push(`pushed the newly approved commit to PR #${n}`);
+    }
+  }
+  if (n === undefined) {
     const title = `fix: ${t.sig}`;
     const body = `Fixes the friction group \`${t.sig}\`, seen ${g?.count ?? 0} times.\n\nOpened by \`maitre-cli improve ship\`. It is merged by itself only when every gate holds; otherwise it waits for review.`;
     const made = run('gh', ['pr', 'create', '-R', repo, '--base', 'main', '--head', t.branch, '--title', title, '--body', body], clone);
@@ -251,13 +266,12 @@ export async function ship(room: string, o: ShipOpts = {}, env: NodeJS.ProcessEn
     setTry(env, t.branch, { pr: n, head: approved });
     lines.push(`opened PR #${n}: ${made.out}`);
   }
-  if (!approved) return done(`PR #${n} has no recorded approval; review it yourself`);
 
   // The merge base after a fresh fetch; a failed fetch leaves the last known main, which gives the same files.
   run('git', ['fetch', 'origin', 'main'], clone);
   const base = git(clone, ['merge-base', 'origin/main', approved]);
   const diff = git(clone, ['-c', 'core.quotePath=false', 'diff', '-z', '--name-only', '--no-renames', base.out, approved]);
-  const files = base.ok && diff.ok ? diff.out.split('\0').filter(Boolean) : ['(the changed files could not be read)'];
+  const files = base.ok && diff.ok ? diff.out.split('\0').filter(Boolean) : 'unknown';
   const merge = loadConfig(env, () => {}).improve.merge;
   const gh = view(n!);
   const early = earlyGates({ merge, head: gh?.head ?? '', approved, files });
