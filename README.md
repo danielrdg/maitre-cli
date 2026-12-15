@@ -118,6 +118,8 @@ A mistake found in code the crew wrote becomes a check in that repository, so th
 - To approve, the pass lists each mistake with the file that holds its check, or the reason no machine can check it. If the list is missing, or names a file the work does not touch, the pass is asked once more. What is still owed then is written in the report.
 - The list is kept per repository in `rules.json`, next to `config.json`. Every later commis in that repository gets it in its brief.
 
+Some mistakes are conventions of the repository that no machine can check: a name, a place, something not to do. When the pass lists one as `none: convention, in <AGENTS.md>`, the work also adds one short line to the `AGENTS.md` nearest to the code it touches, if the repository has one and it does not say that already. A mistake that has a check does not go to `AGENTS.md`. A generated `AGENTS.md`, or one that only points elsewhere, is followed to its source. This is in the role files only: maitre-cli does not check it, and it has no code for it.
+
 For a mistake found outside a brigade, in a review, in CI or by you, the chef session is told to add the check and save it. By hand:
 
 ```sh

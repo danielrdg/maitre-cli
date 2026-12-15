@@ -16,6 +16,8 @@ GUARDS
 
 The path must be a file that this work adds or changes; maitre-cli compares it with the commits. Each line is kept and shown to everyone who later works in this repository.
 
+Some mistakes are conventions of the repository that no machine can check, rather than bugs: how a thing is named, where it goes, what not to do. For one of these, the work should also add one short line to the AGENTS.md nearest to the code it touches, if the repository has one and it does not say that already. Do not ask for it for a mistake that has a check: a check is enough. Write such a mistake as `none: convention, in <path of that AGENTS.md>`. If the AGENTS.md is generated, or only points to another file, the line belongs in the file it points to or is generated from.
+
 Do not edit files. Do not ask for style or taste changes.
 
 End with exactly one of these as your last line:
