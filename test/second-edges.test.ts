@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { archive } from '../src/crew.js';
+import { alive } from '../src/proc.js';
 import { readRoom, updateRoom } from '../src/rooms.js';
 import { supervise } from '../src/supervisor.js';
 import { ROOT, until } from './sandbox.js';
@@ -43,13 +44,29 @@ for (const [mode, what, why] of failures) {
   });
 }
 
-test('a Codex that ignores SIGTERM is cut at the timeout, and the report does not wait for it', async () => {
-  const s = setup({ timeoutMinutes: 0.01 });
+test('a Codex that ignores SIGTERM is cut at the timeout, reported at once, and killed for good', async () => {
+  // Long enough for a slow machine to start the fake and for it to install its handler.
+  const s = setup({ timeoutMinutes: 0.1 });
   try {
+    const r = plant(s, '[fake:codex-stubborn] task');
     const at = Date.now();
-    const r = await finish(s, plant(s, '[fake:codex-stubborn] task').room);
-    assert.match(text(r), /did not happen: timed out/);
-    assert.ok(Date.now() - at < 10_000);
+    const done = supervise(r.room, s.env, { recheckMs: 20 });
+    await until(() => ['reported', 'failed', 'asking'].includes(readRoom(r.room, s.env)!.phase!), 'the report');
+    const took = Date.now() - at;
+    const rec = readRoom(r.room, s.env)!;
+    assert.match(text(rec), /did not happen: timed out/);
+    // The fake sleeps 60 s; a report that waited for it would be far past this.
+    assert.ok(took < 30_000, `the report took ${took} ms`);
+    // The fake said its SIGTERM handler was installed, so the SIGTERM was ignored for real.
+    const { pid } = JSON.parse(readFileSync(join(s.env.CODEX_HOME!, 'stubborn.json'), 'utf8')) as { pid: number };
+    if (process.platform !== 'win32') {
+      // The report did not wait for the process: the SIGKILL comes two seconds after the timeout.
+      assert.ok(alive(pid), 'the report waited for the process to end');
+      // Checked before the archive: archive --discard would stop the process itself and hide a missing SIGKILL.
+      await until(() => !alive(pid), 'the stubborn process to be killed', 6_000);
+    }
+    archive(r.room, { discard: true }, s.env);
+    await done;
   } finally {
     s.done();
   }

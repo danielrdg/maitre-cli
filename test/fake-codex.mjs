@@ -44,6 +44,8 @@ if (!resume) {
   if (mode === 'codex-timeout') await sleep(60_000);
   if (mode === 'codex-stubborn') {
     process.on('SIGTERM', () => {});
+    // Tells the test that the handler is in place, and which process must be gone later.
+    writeFileSync(join(home, 'stubborn.json'), JSON.stringify({ pid: process.pid }));
     await sleep(60_000);
   }
   if (mode === 'codex-slow') await sleep(2000);
