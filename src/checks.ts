@@ -43,6 +43,9 @@ export function runners(dir: string): string[] {
   if (has('package.json')) out.push(has('bun.lock') || has('bun.lockb') ? 'bun' : 'node');
   if (has('Cargo.toml')) out.push('cargo run');
   if (has('go.mod')) out.push('go run');
+  // The worktree has no venv (git ignores it): the pass gets the checkout's by its absolute path.
+  const venv = ['.venv', 'venv'].flatMap((v) => [join(v, 'bin', 'python'), join(v, 'Scripts', 'python.exe')]).find(has);
+  if (venv) out.push(join(dir, venv));
   if (['pyproject.toml', 'pytest.ini', 'setup.py', 'requirements.txt'].some(has)) out.push('python', 'python3');
   return out;
 }

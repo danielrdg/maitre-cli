@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { advance, heldBackOf, readTalk } from '../src/brigade.js';
@@ -72,10 +72,14 @@ test('only the pass of a brigade may start the interpreter, and it is told so', 
   const dir = mkdtempSync(join(tmpdir(), 'maitre-runners-'));
   try {
     assert.deepEqual(runners(dir), []);
+    const venv = join(dir, '.venv', 'bin', 'python');
+    mkdirSync(join(dir, '.venv', 'bin'), { recursive: true });
+    writeFileSync(venv, '');
+    assert.deepEqual(runners(dir), [venv]);
     writeFileSync(join(dir, 'package.json'), '{}');
     writeFileSync(join(dir, 'go.mod'), 'module x\n');
     writeFileSync(join(dir, 'requirements.txt'), '');
-    assert.deepEqual(runners(dir), ['node', 'go run', 'python', 'python3']);
+    assert.deepEqual(runners(dir), ['node', 'go run', venv, 'python', 'python3']);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -94,6 +98,34 @@ test('only the pass of a brigade may start the interpreter, and it is told so', 
     }
     assert.match(s.cli('crew', 'spawn', 'two', '--chef', 'app', '--brief', 'x').out, /its pass may also run, for its own cases: node/);
     await until(() => room(s, 'app-two').archivedAt !== undefined, 'the brigade started by the CLI');
+    s.config({ crew: { coolMinutes: 0, detectRunners: false } });
+    assert.equal(spawn(s, 'off', 'task', true).runners, undefined);
+  } finally {
+    s.done();
+  }
+});
+
+test('the pass gets the venv of the checkout by its absolute path, and every station is told it cannot leave the worktree', async () => {
+  const s = setup();
+  try {
+    mkdirSync(join(s.repo, '.venv', 'bin'), { recursive: true });
+    writeFileSync(join(s.repo, '.venv', 'bin', 'python'), '');
+    const r = spawn(s, 'job', 'task', true);
+    const python = join(r.repo!, '.venv', 'bin', 'python');
+    const rule = `Bash(${python}:*)`;
+    assert.deepEqual(r.runners, [rule]);
+    await supervise(r.room, s.env);
+    const roles = new Set<string>();
+    for (const c of s.calls()) {
+      if (!c.role) continue;
+      roles.add(c.role);
+      assert.equal(allowed(c.args).includes(rule), c.role === 'passe', c.role);
+      const system = c.args[c.args.indexOf('--append-system-prompt') + 1]!;
+      assert.equal(system.includes(`you may run: ${python}`), c.role === 'passe', c.role);
+      assert.match(system, /a command that leaves it/, c.role);
+    }
+    assert.deepEqual([...roles].sort(), ['cuisinier', 'passe', 'sous-chef']);
+    assert.equal(spawn(s, 'solo', 'x').runners, undefined);
     s.config({ crew: { coolMinutes: 0, detectRunners: false } });
     assert.equal(spawn(s, 'off', 'task', true).runners, undefined);
   } finally {

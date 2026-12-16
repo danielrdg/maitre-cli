@@ -135,7 +135,7 @@ test('a role file in the config directory replaces the shipped one; the CLI prin
     assert.deepEqual(roles(s), [undefined]);
     assert.match(s.cli('crew', 'spawn', 'two', '--chef', 'app', '--brief', 'task').out, /crew talk app-two/);
     await until(() => readRoom('app-two', s.env)?.archivedAt !== undefined, 'the brigade');
-    assert.equal(flag(s.calls().at(-1)!.args, '--append-system-prompt'), 'Be twice as strict.');
+    assert.ok(flag(s.calls().at(-1)!.args, '--append-system-prompt')!.startsWith('Be twice as strict.'));
     const out = s.cli('crew', 'talk', 'app-two').out;
     assert.match(out, /sous-chef \(opus\)\n +PLAN v1: do it/);
     assert.match(out, /-- passe: approved|── passe: approved/);
