@@ -5,7 +5,7 @@ import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, rmSync, statSyn
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describeMark, getAccount, marks, pickAccount, priority } from './accounts.js';
-import { remind, roleOf, talkFile } from './brigade.js';
+import { remind, roleOf, stationOf, talkFile } from './brigade.js';
 import { runnerRules, testRules } from './checks.js';
 import { loadConfig, type Config } from './config.js';
 import { ghPrCheck, git, mustGit, pendingWork, type PrCheck } from './git.js';
@@ -47,6 +47,7 @@ export interface Node {
 // --model on the spawn names who does the work; the planner and the pass keep theirs.
 export function modelOf(r: Room, crew: Config['crew']): string | undefined {
   if (!r.brigade) return r.model;
+  if (r.brigade.second?.next) return crew.brigade.secondReview.model ?? 'codex';
   const role = roleOf(r.brigade.stage);
   return role === 'cuisinier' ? (r.model ?? crew.brigade.roles.cuisinier.model) : crew.brigade.roles[role].model;
 }
@@ -76,7 +77,7 @@ export function classify(rec: Room, o: { now: number; coolMs: number; parentOpen
   if (rec.phase === 'napping') return { state: 'napping', detail: `napping: ${rec.napReason}` };
   if (rec.phase === 'starting' && rec.activity === QUEUED) return { state: 'starting', detail: 'queued: waits for a free place' };
   if (rec.phase === 'working') {
-    const doing = [rec.brigade ? roleOf(rec.brigade.stage) : undefined, rec.activity].filter(Boolean).join(` ${'\u00b7'} `);
+    const doing = [rec.brigade ? stationOf(rec.brigade) : undefined, rec.activity].filter(Boolean).join(` ${'\u00b7'} `);
     return { state: 'working', detail: doing ? `working (${clean(doing)})` : 'working' };
   }
   return { state: 'starting', detail: 'starting' };

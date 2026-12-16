@@ -16,6 +16,8 @@ export interface Sandbox {
   config(value: unknown): void;
   // What the fake Claude was called with.
   calls(): { args: string[]; configDir: string | null; room?: string; role?: string; prompt?: string; secrets: string[] }[];
+  // What the fake Codex was called with.
+  codexCalls(): { args: string[]; envKeys: string[]; prompt: string; cwd: string }[];
   cli(...args: string[]): { code: number | null; out: string; err: string };
   done(): void;
 }
@@ -37,6 +39,9 @@ export function sandbox(): Sandbox {
     MAITRE_CLI_HOME: home,
     MAITRE_CLI_CLAUDE: JSON.stringify([process.execPath, join(ROOT, 'test', 'fake-claude.mjs')]),
     FAKE_CLAUDE_LOG: log,
+    // Always set: no test may reach the real Codex.
+    MAITRE_CLI_CODEX: JSON.stringify([process.execPath, join(ROOT, 'test', 'fake-codex.mjs')]),
+    CODEX_HOME: join(dir, 'codex'),
     GIT_CONFIG_NOSYSTEM: '1',
   };
   const git = (...args: string[]) => {
@@ -56,6 +61,13 @@ export function sandbox(): Sandbox {
     calls: () => {
       try {
         return readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+      } catch {
+        return [];
+      }
+    },
+    codexCalls: () => {
+      try {
+        return readFileSync(join(dir, 'codex', 'calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
       } catch {
         return [];
       }

@@ -110,6 +110,16 @@ A brigade costs several sessions per task, two of them on the most expensive mod
 
 The held-back cases are also kept in the room's record. A pass that has to start a new conversation, after a move to another account, is given them again. No other station is.
 
+### The second review (off by default)
+
+After the pass approves, and only then, the `inspecteur` can read the work once more. It is the Codex CLI, a model from another vendor, which makes other mistakes than a Claude model reviewing Claude. It is off until you turn it on for a repository (see Configuration), because **it sends the diff of the work to OpenAI**.
+
+- It gets the task, the plan and the committed diff as text, and answers with objections as JSON. Each has a file and line, the problem, and evidence: an input and the wrong result. Codex runs in a read-only sandbox, started from a minimal environment. Your Claude login and `OPENAI_API_KEY` are not passed on; Codex finds its own login in `CODEX_HOME`.
+- The objections go to the cuisinier, once. For each id it fixes it, with a check that fails without the fix, or contests it with evidence. Then Codex judges the reply and gives each objection a final status: `fixed`, `withdrawn` or `open`. A task has one reply and at most two Codex calls, also across a restart of the supervisor.
+- If the cuisinier changed the work, the pass confirms the new state before the report. That confirmation does not start another second review.
+- What is still `open` is in the report for you to decide. It never turns an approval into a refusal. If Codex cannot run (not installed, not logged in, usage limit, timeout, an answer that is not valid), the review is skipped and the report says so in one line. The pass's approval stands.
+- Rooms started by `improve`, `--solo` rooms and follow-ups get none. A follow-up report says that the review covered the work before the follow-up.
+- Its tokens are recorded in the room (`second.usage`) and written in the report. They are never added to the dollars, which are Claude's.
 ## Rules from mistakes
 
 A mistake found in code the crew wrote becomes a check in that repository, so that the same mistake fails by itself the next time.
@@ -186,7 +196,7 @@ The gates, all checked in code (`src/gates.ts`):
 4. The pull request has no unresolved review thread. More than 100 threads, or a failed read, count as unresolved.
 5. The change touches none of the protected files, whether it adds, changes, renames or deletes them.
 
-The protected files always wait for you: `src/checks.ts`, `supervisor.ts`, `brigade.ts`, `crew.ts`, `chef.ts`, `git.ts`, `config.ts`, `accounts.ts`, `account-cli.ts`, `mcp.ts`, `proc.ts`, `gates.ts`, `improve.ts`, `rooms.ts`, `rules.ts`, `friction.ts`, `store.ts` and `cli.ts` in `src/`, the tests of the gates, `improve`, the friction log and the rules, `tsconfig.json`, everything under `roles/`, `.github/`, `.claude/`, `scripts/` and `bin/`, `.mcp.json`, and every `package.json` and `package-lock.json`. The list is in `src/gates.ts`, which is on it.
+The protected files always wait for you: `src/checks.ts`, `supervisor.ts`, `brigade.ts`, `crew.ts`, `chef.ts`, `git.ts`, `config.ts`, `accounts.ts`, `account-cli.ts`, `mcp.ts`, `proc.ts`, `codex.ts`, `gates.ts`, `improve.ts`, `rooms.ts`, `rules.ts`, `friction.ts`, `store.ts` and `cli.ts` in `src/`, the tests of the gates, `improve`, the friction log and the rules, `tsconfig.json`, everything under `roles/`, `.github/`, `.claude/`, `scripts/` and `bin/`, `.mcp.json`, and every `package.json` and `package-lock.json`. The list is in `src/gates.ts`, which is on it.
 
 It never force-pushes, never uses `--admin`, `--auto` or `--no-verify`, never deletes the remote branch and never edits `config.json`. After a merge it fast-forwards the clone and builds it, but only when the clone is on `main` with a clean tree. Otherwise it prints what to run.
 
@@ -336,7 +346,8 @@ Set `"statusLine": false` to keep your own. maitre-cli never edits your Claude s
         "cuisinier": { "model": "sonnet" },
         "passe": { "model": "fable", "effort": "high" },
         "plongeur": { "model": "haiku" }
-      }
+      },
+      "secondReview": { "enabled": false, "repos": [], "timeoutMinutes": 10 }
     }
   },
   "statusLine": true,
@@ -344,6 +355,8 @@ Set `"statusLine": false` to keep your own. maitre-cli never edits your Claude s
   "improve": { "merge": false, "auto": false, "threshold": 3, "weekly": 1 }
 }
 ```
+
+`crew.brigade.secondReview` turns on the second review. It runs only when `enabled` is `true` **and** the task's repository is in `repos`; an empty list means no repository, and `enabled` with an empty list warns. `model` and `effort` (lowercase letters) are passed to Codex when set, and `timeoutMinutes` (more than 0, at most 120) stops a call that takes too long. A repository is named by its key, the same one the rules from mistakes use: the last two components of `git remote get-url origin` without `.git` (`git@host:owner/name.git` is `owner/name`), or, with no `origin`, the absolute path printed by `git rev-parse --path-format=absolute --git-common-dir`. The host is ignored, so the same `owner/name` on another host, or a path remote that ends the same way, matches too. `MAITRE_CLI_CODEX` overrides how Codex is started, like `MAITRE_CLI_CLAUDE`. On Windows only `codex.exe` is found; a `.cmd` shim counts as not found.
 
 `improve.merge` lets `improve ship` merge by itself when every gate holds. `improve.auto`, `improve.threshold` and `improve.weekly` are explained under "Improving itself".
 
@@ -376,6 +389,7 @@ Checked with the real Claude Code 2.1.346 and a real claude.ai login on Linux, o
 
 Not verified:
 
+- a complete second review by the real Codex CLI. Version 0.161.0 accepted the options, and a real call that the service refused ended as a skipped review with its reason. No real answer was read yet, nor a `resume`; the tests use `test/fake-codex.mjs`. The call is all in `src/codex.ts`;
 - the news hook inside an interactive chef session;
 - `improve`: `improve ship` has not run against GitHub. What it reads from `gh` (`pr checks`, `pr view` and the review threads) was compared with a real pull request; `gh pr create` and `gh pr merge` with its arguments, and the shape of the items in `permission_denials` (`tool_name` and `tool_input`), were not;
 - a real 429 or overloaded answer being tried again, and whether the session of a turn that failed on its first request can be resumed. Both are covered only by the stand-in;

@@ -66,6 +66,24 @@ if (mode === 'commit' || (mode === 'guard' && role === 'cuisinier')) {
   git('add', 'work.txt');
   git('commit', '-m', 'work');
 }
+// The second review: the first cook commits a file, and the answer to the second reviewer changes the work as the mode says.
+const answering = role === 'cuisinier' && /second reviewer/.test(prompt);
+if (mode.startsWith('codex-') && role === 'cuisinier' && !answering && !/sent the work back/.test(prompt)) {
+  writeFileSync('work.txt', 'done\n');
+  git('add', 'work.txt');
+  if (mode === 'codex-big') {
+    writeFileSync('big.txt', 'x'.repeat(1.5 * 1024 * 1024) + '\n');
+    git('add', 'big.txt');
+  }
+  git('commit', '-m', 'work');
+}
+if (answering && ['codex-fix', 'codex-fix-fail', 'codex-confirm-reject', 'codex-slow-judge', 'codex-dirty'].includes(mode)) {
+  writeFileSync('fix.txt', 'fixed\n');
+  if (mode !== 'codex-dirty') {
+    git('add', 'fix.txt');
+    git('commit', '-m', 'fix');
+  }
+}
 // What Claude Code prints when it gives up waiting for the prompt on a busy machine.
 if (mode === 'deaf-once' && earlier === 0) {
   process.stderr.write('Warning: no stdin data received in 3s, proceeding without it.\nError: Input must be provided either through stdin or as a prompt argument when using --print\n');
@@ -76,10 +94,12 @@ if (mode === 'slow') await new Promise((r) => setTimeout(r, 60_000));
 // What each station of a brigade says.
 let speech;
 if (role === 'sous-chef') speech = /objected/.test(prompt) ? 'PLAN v2: do it the other way' : 'PLAN v1: do it';
-if (role === 'cuisinier') speech = /sent the work back/.test(prompt) ? 'fixed what the pass asked' : 'cooked it';
+if (role === 'cuisinier') speech = answering ? (['codex-contest', 'codex-open'].includes(mode) ? 'c1: contested, the input never reaches that code' : 'c1: fixed') : /sent the work back/.test(prompt) ? 'fixed what the pass asked' : 'cooked it';
 if (role === 'passe') {
   const review = /work is ready|GUARDS section/.test(prompt);
-  const reject = review ? mode === 'reject-always' || ((mode === 'reject-once' || mode.startsWith('guard')) && reviews === 0) : mode === 'reject-plan' && critiques === 0;
+  // The pass that is asked to confirm the work after the second review refuses it, and refuses what comes back.
+  const confirm = /second reviewer/.test(prompt);
+  const reject = mode === 'codex-confirm-reject' && (confirm || (review && reviews > 0)) ? true : review ? mode === 'reject-always' || ((mode === 'reject-once' || mode.startsWith('guard')) && reviews === 0) : mode === 'reject-plan' && critiques === 0;
   // What it says will catch the mistake it sent back.
   const named = mode === 'guard-absent' ? 'test/nowhere.test.js' : mode === 'guard' ? 'work.txt' : 'none: the fake writes no code';
   const guards = review && reviews > 0 && mode !== 'guard-forgotten' ? `\nGUARDS\n- the edge case is wrong => ${named}` : '';

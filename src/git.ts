@@ -29,6 +29,13 @@ export const ghPrCheck: PrCheck = (cwd, branch) => {
   }
 };
 
+// The commit and the uncommitted state of a worktree, to tell later whether the work changed. 'unknown' when git failed.
+export function snapshot(dir: string): { head: string; status: string } {
+  const head = git(dir, ['rev-parse', 'HEAD']);
+  const status = git(dir, ['status', '--porcelain']);
+  return { head: head.ok ? head.out : 'unknown', status: status.ok ? status.out : 'unknown' };
+}
+
 // The files the commits of a commis add or change. A file it deletes is not one of them.
 export function changedFiles(room: Room): string[] {
   if (!room.worktree || !room.base) return [];
