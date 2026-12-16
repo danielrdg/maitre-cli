@@ -208,10 +208,11 @@ function runClaude(rec: Room, env: NodeJS.ProcessEnv, idleMs: number): Promise<O
   const plongeur = { description: 'Finds and reads files in the repository. Use it for searches and for reading across many files.', prompt: role === 'cuisinier' ? rolePrompt('plongeur', env) : '', model: crew.brigade.roles.plongeur.model, tools: ['Read', 'Grep', 'Glob'] };
   const speaker = role ?? 'commis';
   // Only the pass tries cases nobody else has seen, so only it may start the interpreter. It is told what it
-  // has, or it finds out by being denied.
+  // has. Every station is told it cannot leave the worktree, or it finds out by being denied.
   const own = role === 'passe' ? (rec.runners ?? []) : [];
   const can = [...(rec.tools ?? []), ...own].map(commandOf);
   const may = role === 'passe' && can.length > 0 ? `\n\nIn this worktree you may run: ${can.join(', ')}. Use them to execute your cases, for example an inline script that imports the changed code. Any other program is denied.` : '';
+  const stay = '\n\nRun every command from this worktree: a command that leaves it, such as `cd` to the checkout it came from, is denied, and so is any program the permission rules do not list.';
   const args = [
     ...pre,
     '-p',
@@ -222,7 +223,7 @@ function runClaude(rec: Room, env: NodeJS.ProcessEnv, idleMs: number): Promise<O
     '--permission-prompts', 'none',
     ...(model ? ['--model', model] : []),
     ...(station?.effort ? ['--effort', station.effort] : []),
-    ...(role ? ['--append-system-prompt', rolePrompt(role, env) + may] : []),
+    ...(role ? ['--append-system-prompt', rolePrompt(role, env) + may + stay] : []),
     ...(role === 'cuisinier' ? ['--agents', JSON.stringify({ plongeur })] : []),
     ...(role && READ_ONLY.includes(role) ? ['--disallowedTools', 'Edit', 'Write', 'NotebookEdit'] : []),
     ...(rec.sessionId ? ['--resume', rec.sessionId] : []),
