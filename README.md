@@ -389,7 +389,7 @@ Checked with the real Claude Code 2.1.346 and a real claude.ai login on Linux, o
 
 Not verified:
 
-- the second review against the real Codex CLI. No real call was made; the tests use `test/fake-codex.mjs`, which accepts options in any order. The flags (`-s read-only`, `--json`, `--ignore-user-config`, `--ignore-rules`, `--disable hooks`) come from `codex exec --help` of version 0.161.0, read by someone else, and were not confirmed. Neither were the options before `resume`, `-c model_reasoning_effort`, `-` for stdin, the event names (`thread.started`, `turn.completed`, `turn.failed`), or whether the login needs more than `HOME` and `CODEX_HOME`. They are all in `src/codex.ts`;
+- a complete second review by the real Codex CLI. Version 0.161.0 accepted the options, and a real call that the service refused ended as a skipped review with its reason. No real answer was read yet, nor a `resume`; the tests use `test/fake-codex.mjs`. The call is all in `src/codex.ts`;
 - the news hook inside an interactive chef session;
 - `improve`: `improve ship` has not run against GitHub. What it reads from `gh` (`pr checks`, `pr view` and the review threads) was compared with a real pull request; `gh pr create` and `gh pr merge` with its arguments, and the shape of the items in `permission_denials` (`tool_name` and `tool_input`), were not;
 - a real 429 or overloaded answer being tried again, and whether the session of a turn that failed on its first request can be resumed. Both are covered only by the stand-in;

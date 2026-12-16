@@ -11,12 +11,10 @@ import type { Room } from './rooms.js';
 import { repoKey } from './rules.js';
 import { clean } from './theme.js';
 
-// Read from `codex exec --help` of version 0.161.0 by someone else. Not confirmed here: this machine could not run
-// codex. If a flag is wrong, this is the one place to change. The read-only sandbox and no approvals are the point.
+// Accepted by version 0.161.0. The read-only sandbox and no approvals are the point.
 export const CODEX_FLAGS = ['-s', 'read-only', '--json', '--ignore-user-config', '--ignore-rules', '--disable', 'hooks'];
 
-// Not confirmed either: that the options go before `resume`, that `-c model_reasoning_effort` is the way to set the
-// effort, and that `-` reads the prompt from stdin.
+// The options go before `resume`, which does not take all of them after it.
 export function codexArgs(o: { schema: string; out: string; model?: string; effort?: string; thread?: string }): string[] {
   if (o.thread !== undefined && !/^[A-Za-z0-9_-]{1,100}$/.test(o.thread)) throw new Error('the Codex thread id is not one that can be resumed');
   return [
