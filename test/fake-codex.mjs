@@ -46,11 +46,11 @@ if (!resume) {
     process.on('SIGTERM', () => {});
     await sleep(60_000);
   }
-  if (mode === 'codex-slow') await sleep(3000);
+  if (mode === 'codex-slow') await sleep(2000);
 }
 if (resume) {
   if (mode === 'codex-fix-fail') fail('stream disconnected');
-  if (mode === 'codex-slow-judge') await sleep(3000);
+  if (mode === 'codex-slow-judge') await sleep(2000);
 }
 
 emit({ type: 'turn.completed', usage: { input_tokens: 1000, output_tokens: 50 } });

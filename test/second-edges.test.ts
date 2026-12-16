@@ -1,13 +1,14 @@
-// The second review when something goes wrong: each failure, the limits, and a supervisor that restarts.
+// The second review when something goes wrong: each failure, the limits, and a supervisor that restarts. The rooms are
+// planted at the moment the review begins, so that no test pays for the four Claude turns before it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { archive, spawnCommis } from '../src/crew.js';
+import { archive } from '../src/crew.js';
 import { readRoom, updateRoom } from '../src/rooms.js';
 import { supervise } from '../src/supervisor.js';
-import { ROOT, until, type Sandbox } from './sandbox.js';
-import { BASE, go, noStart, roles, setup, text } from './second-kit.js';
+import { ROOT, until } from './sandbox.js';
+import { finish, plant, setup, text } from './second-kit.js';
 
 const failures: [string, string, RegExp][] = [
   ['codex-login', 'a login that is missing', /codex exited with code 1: 401 Unauthorized/],
@@ -28,11 +29,12 @@ for (const [mode, what, why] of failures) {
     const s = setup(mode === 'codex-timeout' ? { timeoutMinutes: 0.01 } : {});
     if (mode === 'missing') s.env.MAITRE_CLI_CODEX = join(s.home, 'no-such-codex');
     try {
-      const r = await go(s, `[fake:${mode === 'missing' ? 'codex-approve' : mode}] task`);
+      const r = await finish(s, plant(s, `[fake:${mode === 'missing' ? 'codex-approve' : mode}] task`).room);
       assert.match(text(r), /^Approved at the pass after 1 review\.\nSecond review \(codex\) did not happen: /);
       assert.match(text(r), why);
       assert.equal(r.approval!.head, s.git('rev-parse', 'crew/app-job'));
-      assert.deepEqual(roles(s), BASE);
+      // No station was asked anything: the pass's approval stands as it was.
+      assert.equal(s.calls().length, 0);
       assert.equal(r.failure, undefined);
       assert.equal(r.phase, 'reported');
     } finally {
@@ -45,7 +47,7 @@ test('a Codex that ignores SIGTERM is cut at the timeout, and the report does no
   const s = setup({ timeoutMinutes: 0.01 });
   try {
     const at = Date.now();
-    const r = await go(s, '[fake:codex-stubborn] task');
+    const r = await finish(s, plant(s, '[fake:codex-stubborn] task').room);
     assert.match(text(r), /did not happen: timed out/);
     assert.ok(Date.now() - at < 10_000);
   } finally {
@@ -56,8 +58,11 @@ test('a Codex that ignores SIGTERM is cut at the timeout, and the report does no
 test('a diff over the limit is cut, and says so', async () => {
   const s = setup();
   try {
-    await go(s, '[fake:codex-big] task');
-    assert.equal(s.codexCalls().length, 2);
+    const r = plant(s, '[fake:codex-big] task', {}, { 'work.txt': 'done\n', 'big.txt': 'x'.repeat(1.5 * 1024 * 1024) + '\n' });
+    const done = supervise(r.room, s.env, { recheckMs: 20 });
+    await until(() => s.codexCalls().length === 1, 'the call');
+    archive(r.room, { discard: true }, s.env);
+    await done;
     assert.match(s.codexCalls()[0]!.prompt, /The diff was cut at 200000 characters\./);
   } finally {
     s.done();
@@ -67,10 +72,12 @@ test('a diff over the limit is cut, and says so', async () => {
 test('a diff that cannot be read means no call, and the approval stands', async () => {
   const s = setup();
   try {
-    const r = await go(s, '[fake:codex-approve] task', (room) => updateRoom(room, () => ({ base: '0'.repeat(40) }), s.env));
+    const r = plant(s, '[fake:codex-approve] task');
+    updateRoom(r.room, () => ({ base: '0'.repeat(40) }), s.env);
+    const rec = await finish(s, r.room);
     assert.equal(s.codexCalls().length, 0);
-    assert.match(text(r), /did not happen: the diff could not be read/);
-    assert.ok(r.approval);
+    assert.match(text(rec), /did not happen: the diff could not be read/);
+    assert.ok(rec.approval);
   } finally {
     s.done();
   }
@@ -79,7 +86,8 @@ test('a diff that cannot be read means no call, and the approval stands', async 
 test('the biggest answer still has every id and status in a report cut at 4000', async () => {
   const s = setup();
   try {
-    const r = await go(s, '[fake:codex-huge] task');
+    const objections = Array.from({ length: 10 }, (_, i) => ({ id: `huge-id-${String(i).padStart(7, '0')}`, file: 'f'.repeat(200), line: 1, problem: 'p'.repeat(2000), evidence: 'e'.repeat(2000), status: 'open' as const }));
+    const r = await finish(s, plant(s, 'task', { next: 'judge', calls: 1, thread: 'thr-1', objections, dropped: 2, reply: '[fake:codex-huge] reply' }).room);
     assert.ok(text(r).length <= 4000);
     for (let i = 0; i < 10; i++) assert.ok(text(r).includes(`huge-id-${String(i).padStart(7, '0')} [${['open', 'fixed', 'withdrawn'][i % 3]}]`), String(i));
     assert.match(text(r), /2 more were dropped\./);
@@ -91,7 +99,7 @@ test('the biggest answer still has every id and status in a report cut at 4000',
 test('the first call is counted in the record before Codex starts', async () => {
   const s = setup();
   try {
-    const r = spawnCommis({ chef: 'app', name: 'job', brief: '[fake:codex-slow] task', cwd: s.repo, brigade: true }, s.env, noStart);
+    const r = plant(s, '[fake:codex-slow] task');
     const done = supervise(r.room, s.env, { recheckMs: 20 });
     await until(() => s.codexCalls().length === 1, 'the first call');
     assert.equal(readRoom(r.room, s.env)!.brigade!.second!.calls, 1);
@@ -104,12 +112,14 @@ test('the first call is counted in the record before Codex starts', async () => 
   }
 });
 
+const open = { id: 'c1', file: 'a.ts', line: 1, problem: 'p', evidence: 'e', status: 'open' as const };
+
 test('the second call is counted in the record before Codex starts', async () => {
   const s = setup();
   try {
-    const r = spawnCommis({ chef: 'app', name: 'job', brief: '[fake:codex-slow-judge] task', cwd: s.repo, brigade: true }, s.env, noStart);
+    const r = plant(s, 'task', { next: 'judge', calls: 1, thread: 'thr-1', objections: [open], reply: '[fake:codex-slow-judge] reply' });
     const done = supervise(r.room, s.env, { recheckMs: 20 });
-    await until(() => s.codexCalls().length === 2, 'the second call');
+    await until(() => s.codexCalls().length === 1, 'the second call');
     assert.equal(readRoom(r.room, s.env)!.brigade!.second!.calls, 2);
     await until(() => readRoom(r.room, s.env)!.phase === 'reported', 'the report');
     archive(r.room, { discard: true }, s.env);
@@ -122,33 +132,22 @@ test('the second call is counted in the record before Codex starts', async () =>
 test('a room archived with --discard during the call gets no report and no new Claude turn', async () => {
   const s = setup();
   try {
-    const r = spawnCommis({ chef: 'app', name: 'job', brief: '[fake:codex-slow] task', cwd: s.repo, brigade: true }, s.env, noStart);
+    const r = plant(s, '[fake:codex-slow] task');
     const done = supervise(r.room, s.env, { recheckMs: 20 });
     await until(() => s.codexCalls().length === 1, 'the call');
-    const turns = s.calls().length;
     archive(r.room, { discard: true }, s.env);
     await done;
     assert.equal(readRoom(r.room, s.env)!.report, undefined);
-    assert.equal(s.calls().length, turns);
+    assert.equal(s.calls().length, 0);
   } finally {
     s.done();
   }
 });
 
-// A supervisor that died in the middle and was relinked: the record says what was already done.
-const planted = (s: Sandbox, room: string, second: Record<string, unknown>) =>
-  updateRoom(room, () => ({ brigade: { stage: 'review', round: 0, plan: 'p', sessions: {}, second: { calls: 0, objections: [], head: 'unknown', status: 'unknown', passed: 'Approved at the pass after 1 review.\n\nok', owed: false, ...second } as never } }), s.env);
-
 test('after a restart, a call that was started is not made again', async () => {
   const s = setup();
   try {
-    const r = spawnCommis({ chef: 'app', name: 'job', brief: 'task', cwd: s.repo, brigade: true }, s.env, noStart);
-    planted(s, r.room, { next: 'ask', calls: 1 });
-    const done = supervise(r.room, s.env, { recheckMs: 20 });
-    await until(() => readRoom(r.room, s.env)!.phase === 'reported', 'the report');
-    const rec = readRoom(r.room, s.env)!;
-    archive(r.room, { discard: true }, s.env);
-    await done;
+    const rec = await finish(s, plant(s, 'task', { next: 'ask', calls: 1 }).room);
     assert.equal(s.codexCalls().length, 0);
     assert.match(text(rec), /did not happen: the supervisor stopped during the call; it is not repeated/);
     assert.equal(s.calls().length, 0);
@@ -160,16 +159,7 @@ test('after a restart, a call that was started is not made again', async () => {
 test('after a restart, a judging that was started is not repeated, and the objections stay open', async () => {
   const s = setup();
   try {
-    const r = spawnCommis({ chef: 'app', name: 'job', brief: 'task', cwd: s.repo, brigade: true }, s.env, noStart);
-    // The worktree is at the commit of the repository, so the work is unchanged.
-    const head = s.git('rev-parse', 'HEAD');
-    const objection = { id: 'c1', file: 'a.ts', line: 1, problem: 'p', evidence: 'e', status: 'open' };
-    planted(s, r.room, { next: 'judge', calls: 2, thread: 'thr-1', objections: [objection], reply: 'r', head, status: '' });
-    const done = supervise(r.room, s.env, { recheckMs: 20 });
-    await until(() => readRoom(r.room, s.env)!.phase === 'reported', 'the report');
-    const rec = readRoom(r.room, s.env)!;
-    archive(r.room, { discard: true }, s.env);
-    await done;
+    const rec = await finish(s, plant(s, 'task', { next: 'judge', calls: 2, thread: 'thr-1', objections: [open], reply: 'r' }).room);
     assert.equal(s.codexCalls().length, 0);
     assert.match(text(rec), /- c1 \[open\]/);
     assert.match(text(rec), /the reply was not judged/);

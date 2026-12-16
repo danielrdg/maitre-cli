@@ -108,6 +108,8 @@ Each role is a markdown file in [`roles/`](roles). A file with the same name in 
 
 A brigade costs several sessions per task, two of them on the most expensive models. `crew show <room>` says what each station cost, and `crew` has a cost column in a terminal 90 columns wide or more. The figures are the ones Claude Code reports, at API prices, also on a subscription.
 
+The held-back cases are also kept in the room's record. A pass that has to start a new conversation, after a move to another account, is given them again. No other station is.
+
 ### The second review (off by default)
 
 After the pass approves, and only then, the `inspecteur` can read the work once more. It is the Codex CLI, a model from another vendor, which makes other mistakes than a Claude model reviewing Claude. It is off until you turn it on for a repository (see Configuration), because **it sends the diff of the work to OpenAI**.
@@ -118,9 +120,6 @@ After the pass approves, and only then, the `inspecteur` can read the work once 
 - What is still `open` is in the report for you to decide. It never turns an approval into a refusal. If Codex cannot run (not installed, not logged in, usage limit, timeout, an answer that is not valid), the review is skipped and the report says so in one line. The pass's approval stands.
 - Rooms started by `improve`, `--solo` rooms and follow-ups get none. A follow-up report says that the review covered the work before the follow-up.
 - Its tokens are recorded in the room (`second.usage`) and written in the report. They are never added to the dollars, which are Claude's.
-
-The held-back cases are also kept in the room's record. A pass that has to start a new conversation, after a move to another account, is given them again. No other station is.
-
 ## Rules from mistakes
 
 A mistake found in code the crew wrote becomes a check in that repository, so that the same mistake fails by itself the next time.
