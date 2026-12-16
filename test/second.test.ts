@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readTalk } from '../src/brigade.js';
-import { CODEX_ENV_KEYS, CODEX_FLAGS, parseAnswer } from '../src/codex.js';
+import { CODEX_ENV_KEYS, codexEnv, CODEX_FLAGS, parseAnswer } from '../src/codex.js';
 import { DEFAULTS, parseConfig } from '../src/config.js';
 import { answer, archive, spawnCommis } from '../src/crew.js';
 import { readRoom, updateRoom } from '../src/rooms.js';
@@ -118,7 +118,9 @@ test('approved at once: one call, the section on the second line, and Claude onl
     assert.equal(call!.args.at(-1), '-');
     assert.ok(!call!.args.includes('resume'));
     assert.doesNotMatch(call!.args.join(' '), /task one|codex-approve/);
-    assert.deepEqual(call!.envKeys.filter((k) => !CODEX_ENV_KEYS.includes(k)), []);
+    assert.deepEqual(Object.keys(codexEnv(s.env)).filter((k) => !CODEX_ENV_KEYS.includes(k)), []);
+    // macOS and Windows add variables of their own to every process, so the child is checked for ours only.
+    assert.deepEqual(call!.envKeys.filter((k) => /^(ANTHROPIC|CLAUDE|OPENAI|MAITRE)/i.test(k)), []);
     assert.match(call!.prompt, /task one/);
     assert.match(call!.prompt, /\+\+\+ b\/work\.txt/);
     assert.match(call!.prompt, /PLAN v1/);
