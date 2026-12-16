@@ -2,12 +2,13 @@
 // for the cooling time and archives the commis, unless that would lose work.
 import { spawn } from 'node:child_process';
 import { accountEnv, clearMark, describeMark, markExhausted, marks, priority } from './accounts.js';
-import { advance, READ_ONLY, roleOf, rolePrompt, say } from './brigade.js';
+import { advance, afterSecond, READ_ONLY, roleOf, rolePrompt, say, stationOf, type Objection, type Second, type SecondAnswer, type Step } from './brigade.js';
 import { commandOf } from './checks.js';
+import { judgePrompt, readDiff, reviewPrompt, runCodex, secondReviewFor, type CodexResult } from './codex.js';
 import { loadConfig } from './config.js';
 import { ahead, archive, BEAT_MS, detach, logFile, MAX_TEXT, modelOf, movedPrompt, QUEUED, selfCommand } from './crew.js';
 import { lacksDependencies, recordFriction, type Event } from './friction.js';
-import { changedFiles, ghPrCheck, git, pendingWork, type PrCheck } from './git.js';
+import { changedFiles, ghPrCheck, git, pendingWork, snapshot, type PrCheck } from './git.js';
 import { inheritedMcp } from './mcp.js';
 import { childEnv, claudeCommand, killTree } from './proc.js';
 import { isOpen, readRoom, updateRoom, type FailureKind, type Room, type Spend } from './rooms.js';
@@ -94,6 +95,8 @@ async function turn(room: string, env: NodeJS.ProcessEnv, tried: Set<string>, o:
   // Any new turn, a follow-up included, may change the work: the approval is of the work as it was.
   const rec = updateRoom(room, () => ({ phase: 'working', activity: undefined, approval: undefined }), env);
   const { crew } = loadConfig(env, log);
+  // The second review is not a Claude turn: no account is marked, nothing is retried, and a failure never fails the room.
+  if (rec.brigade?.second?.next) return second(room, rec, env, o);
   let outcome: Outcome;
   try {
     outcome = await runClaude(rec, env, o.idleMs ?? crew.idleMinutes * 60_000);
@@ -101,7 +104,7 @@ async function turn(room: string, env: NodeJS.ProcessEnv, tried: Set<string>, o:
     outcome = { ok: false, kind: 'error', text: (err as Error).message };
   }
   if (!mine(room, env)) return;
-  const station = rec.brigade ? roleOf(rec.brigade.stage) : 'commis';
+  const station = rec.brigade ? stationOf(rec.brigade) : 'commis';
   let spent = outcome.spent;
   const now = outcome.spent
     ? updateRoom(room, (r) => {
@@ -163,37 +166,89 @@ async function turn(room: string, env: NodeJS.ProcessEnv, tried: Set<string>, o:
     if (lacksDependencies(now.question)) note(room, env, [{ kind: 'asked', detail: 'no-dependencies', text: now.question }]);
     updateRoom(room, () => ({ phase: 'asking', claudePid: undefined, activity: undefined }), env);
   } else if (now.brigade) {
-    const step = advance(now, outcome.text, { ...crew.brigade, changed: changedFiles(now) });
-    say(room, { role: roleOf(now.brigade.stage), kind: 'pass', text: step.note }, env);
-    log(step.note);
-    note(room, env, step.friction ?? []);
-    try {
-      for (const g of step.learned ?? []) addRule(repoKey(now.worktree!), g, env);
-    } catch (err) {
-      // The work is done either way, and the report names the checks.
-      log(`could not save the rules: ${(err as Error).message}`);
-    }
-    if (step.done === undefined) updateRoom(room, () => ({ ...step.patch, phase: 'starting', claudePid: undefined, activity: undefined }), env);
-    else {
-      const head = step.approved && now.worktree ? git(now.worktree, ['rev-parse', 'HEAD']) : undefined;
-      if (head && !head.ok) log(`could not read the approved commit: ${head.err}`);
-      const approval = head?.ok ? { approval: { head: head.out, owed: step.owed === true } } : {};
-      updateRoom(room, () => ({ ...step.patch, ...approval, phase: 'reported', report: { at: Date.now(), text: step.done!.slice(0, MAX_TEXT) }, claudePid: undefined, activity: undefined }), env);
-      // Its own process: waiting for CI here would stop the heartbeat.
-      if (step.approved && now.improve && loadConfig(env, log).improve.auto) {
-        try {
-          (o.ship ?? ((r) => void detach(['improve', 'ship', r], logFile(r, env), env)))(room);
-        } catch (err) {
-          log(`could not start improve ship: ${(err as Error).message}`);
-        }
-      }
-    }
+    // Asked at every review: it only matters if this one approves.
+    const second = now.brigade.stage === 'review' && secondReviewFor(crew, now) ? snapshot(now.worktree!) : undefined;
+    apply(room, now, advance(now, outcome.text, { ...crew.brigade, changed: changedFiles(now), ...(second ? { second } : {}) }), env, o);
   } else {
     // The report does not depend on Claude remembering to send one: its last message stands in.
     const text = now.report?.text ?? outcome.text.slice(0, MAX_TEXT);
     updateRoom(room, () => ({ phase: 'reported', report: { at: Date.now(), text }, claudePid: undefined, activity: undefined }), env);
   }
 }
+
+// What a brigade does with the step its station just ended: the talk, the friction log, the rules, and the report.
+function apply(room: string, now: Room, step: Step, env: NodeJS.ProcessEnv, o: SuperviseOpts): void {
+  say(room, { role: stationOf(now.brigade!), kind: 'pass', text: step.note }, env);
+  log(step.note);
+  note(room, env, step.friction ?? []);
+  try {
+    for (const g of step.learned ?? []) addRule(repoKey(now.worktree!), g, env);
+  } catch (err) {
+    // The work is done either way, and the report names the checks.
+    log(`could not save the rules: ${(err as Error).message}`);
+  }
+  if (step.done === undefined) {
+    updateRoom(room, () => ({ ...step.patch, phase: 'starting', claudePid: undefined, activity: undefined }), env);
+    return;
+  }
+  const head = step.approved && now.worktree ? git(now.worktree, ['rev-parse', 'HEAD']) : undefined;
+  if (head && !head.ok) log(`could not read the approved commit: ${head.err}`);
+  const approval = head?.ok ? { approval: { head: head.out, owed: step.owed === true } } : {};
+  updateRoom(room, () => ({ ...step.patch, ...approval, phase: 'reported', report: { at: Date.now(), text: step.done!.slice(0, MAX_TEXT) }, claudePid: undefined, activity: undefined }), env);
+  // Its own process: waiting for CI here would stop the heartbeat.
+  if (step.approved && now.improve && loadConfig(env, log).improve.auto) {
+    try {
+      (o.ship ?? ((r) => void detach(['improve', 'ship', r], logFile(r, env), env)))(room);
+    } catch (err) {
+      log(`could not start improve ship: ${(err as Error).message}`);
+    }
+  }
+}
+
+// One Codex call of the second review. It never fails the room: a call that cannot be made, or gives no usable
+// answer, ends the review with a line in the report, and the pass's approval stands. The calls are counted in the
+// record before the process starts, so that a supervisor that dies and is relinked cannot make a third.
+async function second(room: string, rec: Room, env: NodeJS.ProcessEnv, o: SuperviseOpts): Promise<void> {
+  const { crew } = loadConfig(env, log);
+  const cfg = crew.brigade.secondReview;
+  const sec = rec.brigade!.second!;
+  const judging = sec.next === 'judge';
+  const set = (change: (s: Second) => Partial<Second>) => updateRoom(room, (r) => ({ brigade: { ...r.brigade!, second: { ...r.brigade!.second!, ...change(r.brigade!.second!) } } }), env);
+  const call = async (): Promise<CodexResult> => {
+    const no = (why: string): CodexResult => ({ answer: { ok: false, why } });
+    if (!secondReviewFor(crew, rec)) return no('it is turned off or not allowed for this room');
+    if (judging ? sec.calls >= 2 : sec.calls >= 1) return no('the supervisor stopped during the call; it is not repeated');
+    if (judging && sec.thread === undefined) return no('there is no Codex thread to continue');
+    const diff = readDiff(rec);
+    if (!diff.ok) return no(diff.why);
+    set(() => ({ calls: judging ? 2 : 1 }));
+    const prompt = judging ? judgePrompt(sec.reply ?? '', diff) : reviewPrompt(rolePrompt('inspecteur', env), rec, diff);
+    return runCodex({
+      cwd: rec.worktree!,
+      env,
+      prompt,
+      ...(judging ? { thread: sec.thread } : {}),
+      ...(cfg.model !== undefined ? { model: cfg.model } : {}),
+      ...(cfg.effort !== undefined ? { effort: cfg.effort } : {}),
+      timeoutMs: cfg.timeoutMinutes * 60_000,
+      started: (pid) => updateRoom(room, () => ({ claudePid: pid }), env),
+    });
+  };
+  let result: CodexResult;
+  try {
+    result = await call();
+  } catch (err) {
+    result = { answer: { ok: false, why: (err as Error).message } };
+  }
+  if (!mine(room, env)) return;
+  // Codex's tokens are counted apart: the dollars of the room are Claude's.
+  const now = updateRoom(room, (r) => ({ claudePid: undefined, ...(result.usage ? { brigade: { ...r.brigade!, second: { ...r.brigade!.second!, usage: { in: (r.brigade!.second!.usage?.in ?? 0) + result.usage.in, out: (r.brigade!.second!.usage?.out ?? 0) + result.usage.out } } } } : {}) }), env);
+  const answer: SecondAnswer = result.answer;
+  if (answer.ok && answer.objections.length > 0) say(room, { role: 'inspecteur', kind: 'say', text: `${answer.verdict}\n${answer.objections.map(spoken).join('\n')}`, model: cfg.model ?? 'codex' }, env);
+  apply(room, now, afterSecond(now, answer, snapshot(now.worktree!)), env, o);
+}
+
+const spoken = (o: Objection): string => `${o.id} [${o.status}] ${o.file}${o.line === null ? '' : `:${o.line}`}: ${o.problem}\n  ${o.evidence}`;
 
 function runClaude(rec: Room, env: NodeJS.ProcessEnv, idleMs: number): Promise<Outcome> {
   const { crew } = loadConfig(env, log);

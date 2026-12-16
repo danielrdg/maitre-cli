@@ -39,7 +39,15 @@ export interface Config {
     // Records, talk and logs of a room archived longer ago than this are removed. 0 keeps them for ever.
     keepDays: number;
     // rounds: how many reviews before the work is reported as not approved.
-    brigade: { enabled: boolean; rounds: number; planReview: boolean; roles: Record<(typeof ROLES)[number], { model: string; effort?: string }> };
+    brigade: {
+      enabled: boolean;
+      rounds: number;
+      planReview: boolean;
+      roles: Record<(typeof ROLES)[number], { model: string; effort?: string }>;
+      // A second review of approved work by the Codex CLI. It sends the diff to OpenAI, so it runs only for the
+      // repositories listed here, each named as repoKey names it ("owner/name" of its origin remote).
+      secondReview: { enabled: boolean; repos: string[]; model?: string; effort?: string; timeoutMinutes: number };
+    };
   };
   statusLine: boolean;
   // Tell the chef session what its crew reported or asked since its last message.
@@ -78,6 +86,7 @@ export const DEFAULTS: Config = {
       rounds: 3,
       planReview: true,
       roles: { 'sous-chef': { model: 'opus', effort: 'high' }, cuisinier: { model: 'sonnet' }, passe: { model: 'fable', effort: 'high' }, plongeur: { model: 'haiku' } },
+      secondReview: { enabled: false, repos: [], timeoutMinutes: 10 },
     },
   },
   statusLine: true,
@@ -127,8 +136,18 @@ export function parseConfig(raw: unknown): { config: Config; warnings: string[] 
           });
         }
       });
+      take<Record<string, unknown>>(b.secondReview, isObject, 'crew.brigade.secondReview', (s) => {
+        const sr = to.secondReview;
+        take<boolean>(s.enabled, (v) => typeof v === 'boolean', 'crew.brigade.secondReview.enabled', (v) => (sr.enabled = v));
+        take<string[]>(s.repos, (v) => Array.isArray(v) && v.every((x) => typeof x === 'string' && x !== ''), 'crew.brigade.secondReview.repos', (v) => (sr.repos = v));
+        take<string>(s.model, model, 'crew.brigade.secondReview.model', (v) => (sr.model = v));
+        take<string>(s.effort, (v) => typeof v === 'string' && /^[a-z]+$/.test(v), 'crew.brigade.secondReview.effort', (v) => (sr.effort = v));
+        take<number>(s.timeoutMinutes, (v) => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 120, 'crew.brigade.secondReview.timeoutMinutes', (v) => (sr.timeoutMinutes = v));
+      });
     });
   });
+  const sr = config.crew.brigade.secondReview;
+  if (sr.enabled && sr.repos.length === 0) warnings.push('crew.brigade.secondReview is enabled but lists no repository, so it runs nowhere');
   take<unknown[]>(raw.accounts, Array.isArray, 'accounts', (list) => {
     for (const a of list) {
       const ok =

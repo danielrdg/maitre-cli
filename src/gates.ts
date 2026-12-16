@@ -15,6 +15,8 @@ export const PROTECTED = [
   'src/account-cli.ts',
   'src/mcp.ts',
   'src/proc.ts',
+  // What decides which work leaves the machine for another vendor, and what is run to send it.
+  'src/codex.ts',
   'src/gates.ts',
   'src/improve.ts',
   // What holds the approval, decides when guards are owed, when an improvement is due, and what is run.
